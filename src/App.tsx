@@ -308,8 +308,22 @@ export default function App() {
                 const cp = ev.counterpartyId ?? 'bank';
                 if (ev.delta < 0) {
                   pushCashTransfer(ev.playerId, cp, absAmt, ev.reason);
+                  setSceneFx({
+                    id: `fx_cash_${Date.now()}_${Math.random()}`,
+                    type: 'CASH_TRANSFER',
+                    fromPlayerId: ev.playerId,
+                    toPlayerId: cp,
+                    amount: absAmt,
+                  });
                 } else if (cp === 'bank') {
                   pushCashTransfer('bank', ev.playerId, absAmt, ev.reason);
+                  setSceneFx({
+                    id: `fx_cash_${Date.now()}_${Math.random()}`,
+                    type: 'CASH_TRANSFER',
+                    fromPlayerId: 'bank',
+                    toPlayerId: ev.playerId,
+                    amount: absAmt,
+                  });
                 }
               }
 
@@ -1125,6 +1139,7 @@ export default function App() {
       <ThreeBoardCanvas
         state={gameState}
         displayPositions={displayPositions}
+        displayCash={displayCash}
         highlightedTileId={highlightedTileId}
         diceRollKey={diceRollKey}
         sceneFx={sceneFx}

@@ -729,3 +729,169 @@ export function getDieTopRotation(value: number): { x: number; z: number } {
       return { x: 0, z: 0 };
   }
 }
+
+export type BanknoteDenom = 5_000_000 | 1_000_000 | 500_000 | 100_000;
+
+const BANKNOTE_PALETTE: Record<
+  BanknoteDenom,
+  { label: string; paper: string; accent: string; ink: string; seal: string }
+> = {
+  5_000_000: {
+    label: '5 JT',
+    paper: '#F6EEF4',
+    accent: '#6B3A5E',
+    ink: '#3C1D35',
+    seal: '#C8A664',
+  },
+  1_000_000: {
+    label: '1 JT',
+    paper: '#FAF1EF',
+    accent: '#963030',
+    ink: '#5A1B1B',
+    seal: '#C8A664',
+  },
+  500_000: {
+    label: '500 RB',
+    paper: '#EDF5F0',
+    accent: '#245740',
+    ink: '#163829',
+    seal: '#C8A664',
+  },
+  100_000: {
+    label: '100 RB',
+    paper: '#FBF5E8',
+    accent: '#A6772E',
+    ink: '#5C3F14',
+    seal: '#B08D57',
+  },
+};
+
+/** Archival Indonesian Rupiah Banknote Texture for 3D Tabletop Stacks & Flying Bills */
+export function createBanknoteTexture(
+  denom: BanknoteDenom,
+  maxAnisotropy = 8
+): THREE.CanvasTexture {
+  const w = 256;
+  const h = 136;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const pal = BANKNOTE_PALETTE[denom];
+
+  // Outer archival cotton margin
+  ctx.fillStyle = '#FAF6EE';
+  ctx.fillRect(0, 0, w, h);
+
+  // Colored inner banknote body
+  ctx.fillStyle = pal.paper;
+  ctx.fillRect(8, 8, w - 16, h - 16);
+
+  // Subtle diagonal guilloche security lines
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(12, 12, w - 24, h - 24);
+  ctx.clip();
+  ctx.strokeStyle = `${pal.accent}18`;
+  ctx.lineWidth = 1;
+  for (let x = -h; x < w + h; x += 10) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + h, h);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Double engraved border frame
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.strokeStyle = pal.seal;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(16, 16, w - 32, h - 32);
+
+  // Left & right accent filigree bands
+  ctx.fillStyle = pal.accent;
+  ctx.fillRect(10, 10, 18, h - 20);
+  ctx.fillRect(w - 28, 10, 18, h - 20);
+
+  // Center satin-brass medallion with Rp monogram
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2 + 2, 30, 0, Math.PI * 2);
+  ctx.fillStyle = `${pal.accent}1C`;
+  ctx.fill();
+  ctx.strokeStyle = pal.seal;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(w / 2, h / 2 + 2, 23, 0, Math.PI * 2);
+  ctx.fillStyle = pal.accent;
+  ctx.fill();
+
+  ctx.fillStyle = '#FAF6EE';
+  ctx.font = '700 22px "Cormorant Garamond", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Rp', w / 2, h / 2 + 3);
+
+  // Micro header
+  ctx.fillStyle = pal.ink;
+  ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('BANK NUSANTARA', w / 2, 26);
+
+  // Crisp denomination numerals on left & right interior
+  ctx.fillStyle = pal.ink;
+  ctx.font = '800 17px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(pal.label, 35, 42);
+  ctx.textAlign = 'right';
+  ctx.fillText(pal.label, w - 35, h - 28);
+
+  return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
+}
+
+/** Engraved Walnut & Brass Player Cash Plaque Texture mounted on each Tabletop Tray */
+export function createCashTrayLabelTexture(
+  playerName: string,
+  cashFormatted: string,
+  colorHex: string,
+  bankrupt: boolean,
+  maxAnisotropy = 8
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  // Dark stitched espresso leather plaque
+  ctx.fillStyle = bankrupt ? '#2C2623' : '#241B15';
+  ctx.fillRect(0, 0, w, h);
+
+  // Satin brass hairline inset border
+  ctx.strokeStyle = bankrupt ? '#6E635B' : '#C8A664';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(5, 5, w - 10, h - 10);
+
+  // Colored player silk badge
+  ctx.fillStyle = bankrupt ? '#736862' : colorHex;
+  ctx.fillRect(14, 18, 12, h - 36);
+
+  // Player Name
+  ctx.fillStyle = bankrupt ? '#A69D95' : '#FAF6EE';
+  ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const cleanName = playerName.length > 13 ? `${playerName.slice(0, 12)}…` : playerName;
+  ctx.fillText(cleanName.toUpperCase(), 38, h / 2);
+
+  // Live Rupiah Balance on right
+  ctx.fillStyle = bankrupt ? '#C47E7E' : '#E8CE90';
+  ctx.font = '700 29px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(bankrupt ? 'BANGKRUT' : cashFormatted, w - 22, h / 2);
+
+  return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
+}

@@ -22,13 +22,17 @@ import {
   loadHeirloomModels,
 } from '../scene/modelLoader';
 import {
+  BanknoteDenom,
+  createBanknoteTexture,
   createBoardCenterTexture,
   createCardDeckTexture,
+  createCashTrayLabelTexture,
   createDieFaceMaterials,
   createTileTexture,
   createWoodTableTexture,
   getDieTopRotation,
 } from '../scene/boardTextures';
+import { formatRupiahShort } from '../utils/format';
 
 export type CameraMode = 'iso' | 'follow' | 'top';
 
@@ -50,11 +54,19 @@ export type SceneEffect =
       toTileIds: number[];
       fromColor: string;
       toColor: string;
+    }
+  | {
+      id: string;
+      type: 'CASH_TRANSFER';
+      fromPlayerId: string | 'bank';
+      toPlayerId: string | 'bank';
+      amount: number;
     };
 
 interface ThreeBoardCanvasProps {
   state: GameState | null;
   displayPositions: Record<string, number>;
+  displayCash?: Record<string, number>;
   highlightedTileId: number | null;
   diceRollKey: number;
   sceneFx?: SceneEffect | null;
@@ -111,6 +123,7 @@ function buildFallbackBuilding(isHotel: boolean): THREE.Group {
 export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
   state,
   displayPositions,
+  displayCash = {},
   highlightedTileId,
   diceRollKey,
   sceneFx = null,
@@ -126,6 +139,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
 
   const stateRef = useRef<GameState | null>(state);
   const displayPositionsRef = useRef<Record<string, number>>(displayPositions);
+  const displayCashRef = useRef<Record<string, number>>(displayCash);
   const highlightedTileRef = useRef<number | null>(highlightedTileId);
   const cameraModeRef = useRef<CameraMode>(cameraMode);
   const isLobbyRef = useRef<boolean>(isLobby);
@@ -141,6 +155,9 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
   useEffect(() => {
     displayPositionsRef.current = displayPositions;
   }, [displayPositions]);
+  useEffect(() => {
+    displayCashRef.current = displayCash;
+  }, [displayCash]);
   useEffect(() => {
     highlightedTileRef.current = highlightedTileId;
   }, [highlightedTileId]);
@@ -189,7 +206,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
   const triggerSceneFxRef = useRef<((fx: SceneEffect) => void) | null>(null);
   useEffect(() => {
     syncSceneVisualsRef.current?.();
-  }, [state, displayPositions, highlightedTileId]);
+  }, [state, displayPositions, displayCash, highlightedTileId]);
 
   useEffect(() => {
     if (sceneFx) {
@@ -280,11 +297,11 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     sunLight.shadow.mapSize.width = shadowSize;
     sunLight.shadow.mapSize.height = shadowSize;
     sunLight.shadow.camera.near = 4;
-    sunLight.shadow.camera.far = 48;
-    sunLight.shadow.camera.left = -12;
-    sunLight.shadow.camera.right = 12;
-    sunLight.shadow.camera.top = 12;
-    sunLight.shadow.camera.bottom = -12;
+    sunLight.shadow.camera.far = 52;
+    sunLight.shadow.camera.left = -14.5;
+    sunLight.shadow.camera.right = 14.5;
+    sunLight.shadow.camera.top = 14.5;
+    sunLight.shadow.camera.bottom = -14.5;
     sunLight.shadow.bias = -0.00045;
     scene.add(sunLight);
 
@@ -498,6 +515,252 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     scene.add(pawnsGroup);
     scene.add(buildingsGroup);
     scene.add(fxGroup);
+
+    // ================= 3D TABLETOP PLAYER CASH TRAYS & PHYSICAL BANKNOTE STACKS =================
+    const TABLE_SURFACE_Y = -0.26;
+    const cashTraysGroup = new THREE.Group();
+    scene.add(cashTraysGroup);
+
+    const BANKNOTE_DENOMS: BanknoteDenom[] = [5_000_000, 1_000_000, 500_000, 100_000];
+    const banknoteTextures = new Map<BanknoteDenom, THREE.CanvasTexture>();
+    const banknoteMaterials = new Map<BanknoteDenom, THREE.MeshStandardMaterial[]>();
+    const billEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xece4d6,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    for (const denom of BANKNOTE_DENOMS) {
+      const tex = createBanknoteTexture(denom, maxAniso);
+      banknoteTextures.set(denom, tex);
+      const faceMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.56,
+        metalness: 0.04,
+      });
+      banknoteMaterials.set(denom, [
+        billEdgeMat,
+        billEdgeMat,
+        faceMat,
+        faceMat,
+        billEdgeMat,
+        billEdgeMat,
+      ]);
+    }
+
+    const billGeom = new THREE.BoxGeometry(1.18, 0.028, 0.62);
+    const trayBaseGeom = new THREE.BoxGeometry(2.96, 0.075, 2.46);
+    const trayRimGeom = new THREE.BoxGeometry(3.04, 0.055, 2.54);
+    const labelPlaqueGeom = new THREE.BoxGeometry(2.74, 0.024, 0.44);
+    const strapGeom = new THREE.BoxGeometry(0.18, 1, 0.645);
+
+    const trayLeatherMat = new THREE.MeshStandardMaterial({
+      color: 0x261b15,
+      roughness: 0.72,
+      metalness: 0.06,
+    });
+    const strapBrassMat = new THREE.MeshStandardMaterial({
+      color: 0xc8a664,
+      roughness: 0.28,
+      metalness: 0.78,
+    });
+
+    interface CashTrayEntry {
+      root: THREE.Group;
+      rimMat: THREE.MeshStandardMaterial;
+      labelMat: THREE.MeshStandardMaterial;
+      labelTex: THREE.CanvasTexture | null;
+      billsGroup: THREE.Group;
+      cacheKey: string;
+      worldPos: THREE.Vector3;
+    }
+
+    const cashTrayMap = new Map<string, CashTrayEntry>();
+
+    const getPlayerTrayTransform = (
+      idx: number,
+      totalPlayers: number
+    ): { x: number; z: number; rotY: number } => {
+      const isLeft = idx % 2 === 0;
+      const x = isLeft ? -9.45 : 9.45;
+      const rotY = isLeft ? 0.08 : -0.08;
+      if (totalPlayers <= 2) {
+        return { x, z: 2.3, rotY };
+      }
+      const isNearRow = idx < 2;
+      return { x, z: isNearRow ? 4.35 : 0.75, rotY };
+    };
+
+    const computeDenomCounts = (cash: number): Record<BanknoteDenom, number> => {
+      let rem = Math.max(0, Math.floor(cash));
+      if (rem <= 0) {
+        return { 5_000_000: 0, 1_000_000: 0, 500_000: 0, 100_000: 0 };
+      }
+      // Keep a balanced Monopoly-style spread across all 4 denominations so every stack is richly visible
+      const reserve100k = rem >= 1_500_000 ? 500_000 : rem >= 500_000 ? 300_000 : 0;
+      const reserve500k = rem >= 3_500_000 ? 1_500_000 : rem >= 1_500_000 ? 500_000 : 0;
+      const reserve1m = rem >= 8_000_000 ? 3_000_000 : rem >= 3_000_000 ? 1_000_000 : 0;
+
+      const avail5m = Math.max(0, rem - reserve1m - reserve500k - reserve100k);
+      const c5m = Math.min(10, Math.floor(avail5m / 5_000_000));
+      rem -= c5m * 5_000_000;
+
+      const avail1m = Math.max(0, rem - reserve500k - reserve100k);
+      const c1m = Math.min(10, Math.floor(avail1m / 1_000_000));
+      rem -= c1m * 1_000_000;
+
+      const avail500k = Math.max(0, rem - reserve100k);
+      const c500k = Math.min(10, Math.floor(avail500k / 500_000));
+      rem -= c500k * 500_000;
+
+      const c100k = rem > 0 ? Math.min(12, Math.max(1, Math.ceil(rem / 100_000))) : 0;
+      return {
+        5_000_000: c5m,
+        1_000_000: c1m,
+        500_000: c500k,
+        100_000: c100k,
+      };
+    };
+
+    const BAY_OFFSETS: Array<{ denom: BanknoteDenom; x: number; z: number }> = [
+      { denom: 5_000_000, x: -0.68, z: -0.16 },
+      { denom: 1_000_000, x: 0.68, z: -0.16 },
+      { denom: 500_000, x: -0.68, z: 0.66 },
+      { denom: 100_000, x: 0.68, z: 0.66 },
+    ];
+
+    const syncCashTrays = (st: GameState | null) => {
+      if (!st) {
+        cashTraysGroup.visible = false;
+        return;
+      }
+      cashTraysGroup.visible = true;
+      const validIds = new Set(st.players.map((p) => p.id));
+      for (const [id, entry] of cashTrayMap) {
+        if (!validIds.has(id)) {
+          cashTraysGroup.remove(entry.root);
+          entry.labelTex?.dispose();
+          entry.labelMat.dispose();
+          entry.rimMat.dispose();
+          cashTrayMap.delete(id);
+        }
+      }
+
+      const activePlayerId = st.players[st.currentPlayerIndex]?.id;
+      const cashOverrides = displayCashRef.current;
+
+      st.players.forEach((player, idx) => {
+        const tf = getPlayerTrayTransform(idx, st.players.length);
+        const liveCash = player.bankrupt ? 0 : (cashOverrides[player.id] ?? player.cash);
+        const isCurrent = !player.bankrupt && player.id === activePlayerId;
+
+        let entry = cashTrayMap.get(player.id);
+        if (!entry) {
+          const root = new THREE.Group();
+          const rimMat = new THREE.MeshStandardMaterial({
+            color: 0xc8a664,
+            emissive: 0xc8a664,
+            emissiveIntensity: 0.06,
+            roughness: 0.28,
+            metalness: 0.82,
+          });
+          const rimMesh = new THREE.Mesh(trayRimGeom, rimMat);
+          rimMesh.position.y = 0.028;
+          rimMesh.receiveShadow = true;
+          rimMesh.castShadow = true;
+
+          const baseMesh = new THREE.Mesh(trayBaseGeom, trayLeatherMat);
+          baseMesh.position.y = 0.045;
+          baseMesh.receiveShadow = true;
+          baseMesh.castShadow = true;
+
+          const labelMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.42,
+            metalness: 0.12,
+          });
+          const labelMesh = new THREE.Mesh(labelPlaqueGeom, [
+            rimMat,
+            rimMat,
+            labelMat,
+            rimMat,
+            rimMat,
+            rimMat,
+          ]);
+          labelMesh.position.set(0, 0.092, -0.94);
+          labelMesh.receiveShadow = true;
+
+          const billsGroup = new THREE.Group();
+          billsGroup.position.y = 0.084;
+
+          root.add(rimMesh, baseMesh, labelMesh, billsGroup);
+          cashTraysGroup.add(root);
+
+          entry = {
+            root,
+            rimMat,
+            labelMat,
+            labelTex: null,
+            billsGroup,
+            cacheKey: '',
+            worldPos: new THREE.Vector3(tf.x, TABLE_SURFACE_Y + 0.35, tf.z),
+          };
+          cashTrayMap.set(player.id, entry);
+        }
+
+        entry.root.position.set(tf.x, TABLE_SURFACE_Y, tf.z);
+        entry.root.rotation.y = tf.rotY;
+        entry.worldPos.set(tf.x, TABLE_SURFACE_Y + 0.38, tf.z);
+        entry.rimMat.emissiveIntensity = isCurrent ? 0.34 : 0.05;
+
+        const key = `${player.name}_${liveCash}_${player.color}_${player.bankrupt ? 1 : 0}`;
+        if (entry.cacheKey !== key) {
+          entry.cacheKey = key;
+
+          const oldTex = entry.labelTex;
+          const nextTex = createCashTrayLabelTexture(
+            player.name,
+            formatRupiahShort(liveCash),
+            player.color,
+            player.bankrupt,
+            maxAniso
+          );
+          entry.labelTex = nextTex;
+          entry.labelMat.map = nextTex;
+          entry.labelMat.needsUpdate = true;
+          oldTex?.dispose();
+
+          entry.billsGroup.clear();
+          if (!player.bankrupt && liveCash > 0) {
+            const counts = computeDenomCounts(liveCash);
+            for (const bay of BAY_OFFSETS) {
+              const count = counts[bay.denom];
+              if (count <= 0) continue;
+              const mats = banknoteMaterials.get(bay.denom)!;
+              for (let b = 0; b < count; b++) {
+                const bill = new THREE.Mesh(billGeom, mats);
+                const seed = idx * 31 + bay.denom / 100_000 + b * 17;
+                const jx = Math.sin(seed * 1.7) * 0.016;
+                const jz = Math.cos(seed * 2.3) * 0.014;
+                const jRot = Math.sin(seed * 3.1) * 0.032;
+                bill.position.set(bay.x + jx, 0.014 + b * 0.029, bay.z + jz);
+                bill.rotation.y = jRot;
+                bill.castShadow = true;
+                bill.receiveShadow = true;
+                entry.billsGroup.add(bill);
+              }
+              if (count >= 3) {
+                const stackH = count * 0.029 + 0.008;
+                const strap = new THREE.Mesh(strapGeom, strapBrassMat);
+                strap.scale.y = stackH;
+                strap.position.set(bay.x, stackH / 2, bay.z);
+                strap.castShadow = true;
+                entry.billsGroup.add(strap);
+              }
+            }
+          }
+        }
+      });
+    };
 
     interface ActiveFxItem {
       obj: THREE.Object3D;
@@ -788,6 +1051,78 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       });
     };
 
+    const spawnFlyingBanknotes3DFx = (
+      fromPlayerId: string | 'bank',
+      toPlayerId: string | 'bank',
+      amount: number,
+      duration = 880
+    ) => {
+      const bankPos = new THREE.Vector3(0, BOARD_TOP_Y + 0.55, 2.2);
+      const fromPos =
+        fromPlayerId === 'bank'
+          ? bankPos.clone()
+          : (cashTrayMap.get(fromPlayerId)?.worldPos.clone() ?? bankPos.clone());
+      const toPos =
+        toPlayerId === 'bank'
+          ? bankPos.clone()
+          : (cashTrayMap.get(toPlayerId)?.worldPos.clone() ?? bankPos.clone());
+
+      const denom: BanknoteDenom =
+        amount >= 4_000_000
+          ? 5_000_000
+          : amount >= 1_000_000
+            ? 1_000_000
+            : amount >= 500_000
+              ? 500_000
+              : 100_000;
+      const mats = banknoteMaterials.get(denom)!;
+      const billCount = amount >= 2_000_000 ? 5 : amount >= 500_000 ? 4 : 3;
+
+      for (let i = 0; i < billCount; i++) {
+        const mesh = new THREE.Mesh(billGeom, mats);
+        mesh.castShadow = true;
+        mesh.visible = false;
+        mesh.position.copy(fromPos);
+        fxGroup.add(mesh);
+
+        const delayMs = i * 70;
+        const spreadX = (i - (billCount - 1) / 2) * 0.34;
+        const spreadZ = (i - (billCount - 1) / 2) * 0.24;
+        const startTime = performance.now() + delayMs;
+
+        activeFxItems.push({
+          obj: mesh,
+          startTime,
+          duration,
+          update: (t) => {
+            mesh.visible = true;
+            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            const arcY = Math.sin(t * Math.PI) * 3.1;
+            const lateral = Math.sin(t * Math.PI);
+            mesh.position.set(
+              THREE.MathUtils.lerp(fromPos.x, toPos.x, ease) + spreadX * lateral,
+              THREE.MathUtils.lerp(fromPos.y, toPos.y, ease) + arcY,
+              THREE.MathUtils.lerp(fromPos.z, toPos.z, ease) + spreadZ * lateral
+            );
+            mesh.rotation.set(
+              Math.sin(t * Math.PI * 2) * 0.28,
+              ease * Math.PI * 1.4 + i * 0.3,
+              Math.cos(t * Math.PI * 2) * 0.22
+            );
+            const sc = 0.85 + Math.sin(t * Math.PI) * 0.22;
+            mesh.scale.setScalar(sc);
+          },
+          cleanup: () => {
+            fxGroup.remove(mesh);
+          },
+        });
+      }
+
+      if (toPlayerId !== 'bank') {
+        spawnRingFx(toPos.x, toPos.z, 0xc8a664, 2.2, 840);
+      }
+    };
+
     triggerSceneFxRef.current = (fx: SceneEffect) => {
       if (fx.type === 'BUILD') {
         const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
@@ -797,6 +1132,8 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           spawnRingFx(tf.x, tf.z, 0xd4b16a, 2.9, 960);
         }
         spawnGoldMotesFx(tf.x, tf.z, fx.isHotel ? 0xe0b341 : 0xc8a664, fx.isHotel ? 16 : 10, 900);
+      } else if (fx.type === 'CASH_TRANSFER') {
+        spawnFlyingBanknotes3DFx(fx.fromPlayerId, fx.toPlayerId, fx.amount, 860);
       } else if (fx.type === 'BUY_PROPERTY') {
         const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
         if (!tf) return;
@@ -956,8 +1293,11 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       if (!st) {
         for (const [, p] of pawnMap) p.mesh.visible = false;
         activeHalo.visible = false;
+        syncCashTrays(null);
         return;
       }
+
+      syncCashTrays(st);
 
       const alive = st.players.filter((p) => !p.bankrupt);
       const aliveIds = new Set(alive.map((p) => p.id));
@@ -1408,6 +1748,20 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       communityDeckTex.dispose();
       chanceDeckTex.dispose();
       for (const t of tileTextures.values()) t.dispose();
+      for (const t of banknoteTextures.values()) t.dispose();
+      for (const entry of cashTrayMap.values()) {
+        entry.labelTex?.dispose();
+        entry.labelMat.dispose();
+        entry.rimMat.dispose();
+      }
+      billGeom.dispose();
+      trayBaseGeom.dispose();
+      trayRimGeom.dispose();
+      labelPlaqueGeom.dispose();
+      strapGeom.dispose();
+      trayLeatherMat.dispose();
+      strapBrassMat.dispose();
+      billEdgeMat.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
