@@ -17,11 +17,13 @@ import {
   canMortgage,
   canPropertyBeTraded,
   canSellHouse,
+  canSellProperty,
   canUnmortgage,
   countPlayerBuildings,
   getActivePlayers,
   getCurrentPlayer,
   getPlayerById,
+  getSellPropertyValue,
   getUnmortgageCost,
   isPurchasableTile,
   ownsFullGroup,
@@ -424,6 +426,9 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
 
       if (existing.ownerId === player.id) {
         pushLog(state, `${player.name} singgah di properti miliknya sendiri (${tile.name}).`, 'info');
+        if (tile.kind === 'property' && !existing.mortgaged && existing.houses < 5) {
+          events.push({ type: 'OWN_PROPERTY_LANDED', playerId: player.id, tileId: tile.id });
+        }
         finishLandingStep(state, events);
         return;
       }
@@ -797,7 +802,7 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
         events.push({
           type: 'BANNER',
           title: 'MONOPOLI TERCAPAI!',
-          subtitle: `${current.name} menguasai penuh ${groupName} — siap bangun Rumah!`,
+          subtitle: `${current.name} menguasai penuh ${groupName} — sewa tanah kosong 2× lipat!`,
           tone: 'gold',
         });
         pushLog(state, `⭐ ${current.name} meraih MONOPOLI grup ${groupName}!`, 'property');
@@ -1183,6 +1188,46 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       return { state, events };
     }
 
+    case 'SELL_PROPERTY': {
+      const canAct =
+        ((state.phase === 'WAITING_ROLL' || state.phase === 'TURN_END') && action.playerId === current.id) ||
+        (state.phase === 'DEBT_RESOLUTION' && state.debt?.debtorId === action.playerId);
+      if (!canAct) {
+        return { state: prevState, events: [], error: 'Tidak bisa menjual properti saat ini.' };
+      }
+      const check = canSellProperty(state, action.playerId, action.tileId);
+      if (!check.allowed) {
+        return { state: prevState, events: [], error: check.reason };
+      }
+
+      const player = getPlayerById(state, action.playerId)!;
+      const tile = BOARD_TILES[action.tileId];
+      const refund = getSellPropertyValue(tile);
+
+      delete state.properties[action.tileId];
+      player.cash += refund;
+
+      events.push({
+        type: 'CASH_CHANGE',
+        playerId: player.id,
+        delta: refund,
+        reason: `Jual Properti ${tile.name}`,
+        counterpartyId: 'bank',
+      });
+      events.push({
+        type: 'PROPERTY_SOLD',
+        playerId: player.id,
+        tileId: tile.id,
+        price: refund,
+      });
+      pushLog(
+        state,
+        `${player.name} menjual properti ${tile.name} ke Bank (+${formatRpSimple(refund)}).`,
+        'property'
+      );
+      return { state, events };
+    }
+
     case 'MORTGAGE_PROPERTY': {
       const canAct =
         ((state.phase === 'WAITING_ROLL' || state.phase === 'TURN_END') && action.playerId === current.id) ||
@@ -1374,12 +1419,6 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
 
       state.pendingTrade = null;
       events.push({ type: 'TRADE_COMPLETED', offer });
-      events.push({
-        type: 'BANNER',
-        title: 'Kesepakatan Tukar Berhasil!',
-        subtitle: `${from.name} & ${to.name} saling bertukar aset`,
-        tone: 'emerald',
-      });
       pushLog(state, `${to.name} menerima penawaran tukar dari ${from.name}!`, 'trade');
       return { state, events };
     }

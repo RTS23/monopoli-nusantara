@@ -115,26 +115,14 @@ export function canBuildHouse(
   if (!prop || prop.ownerId !== playerId) {
     return { allowed: false, reason: 'Kamu bukan pemilik properti ini.' };
   }
+  if (player.position !== tileId) {
+    return { allowed: false, reason: 'Pion harus berdiri di kota ini untuk membangun.' };
+  }
   if (prop.mortgaged) {
     return { allowed: false, reason: 'Properti sedang dihipotek.' };
   }
   if (prop.houses >= 5) {
-    return { allowed: false, reason: 'Sudah mencapai level maksimal (Hotel).' };
-  }
-  if (!ownsFullGroup(state, playerId, tile.group)) {
-    return { allowed: false, reason: 'Harus memiliki seluruh kota dalam grup warna ini.' };
-  }
-  if (groupHasMortgagedTile(state, tile.group)) {
-    return { allowed: false, reason: 'Tebus dulu properti yang dihipotek di grup warna ini.' };
-  }
-
-  const groupIds = GROUP_TILE_IDS[tile.group];
-  const minHouses = Math.min(...groupIds.map((id) => state.properties[id]?.houses ?? 0));
-  if (prop.houses > minHouses) {
-    return {
-      allowed: false,
-      reason: 'Aturan merata: bangun dulu rumah di kota lain dalam grup warna ini.',
-    };
+    return { allowed: false, reason: 'Sudah mencapai level maksimal (Grand Hotel).' };
   }
 
   const remaining = getBankBuildingsRemaining(state);
@@ -169,15 +157,31 @@ export function canSellHouse(
     return { allowed: false, reason: 'Belum ada rumah/hotel untuk dijual.' };
   }
 
-  const groupIds = GROUP_TILE_IDS[tile.group];
-  const maxHouses = Math.max(...groupIds.map((id) => state.properties[id]?.houses ?? 0));
-  if (prop.houses < maxHouses) {
-    return {
-      allowed: false,
-      reason: 'Aturan merata: jual dulu bangunan dari kota dengan level tertinggi di grup ini.',
-    };
-  }
+  return { allowed: true };
+}
 
+export function getSellPropertyValue(tile: TileData): number {
+  return Math.floor((tile.price ?? 0) * 0.5);
+}
+
+export function canSellProperty(
+  state: GameState,
+  playerId: string,
+  tileId: number
+): { allowed: boolean; reason?: string } {
+  const player = getPlayerById(state, playerId);
+  const tile = BOARD_TILES[tileId];
+  const prop = state.properties[tileId];
+
+  if (!player || player.bankrupt) return { allowed: false, reason: 'Pemain tidak aktif.' };
+  if (!tile || !isPurchasableTile(tile)) return { allowed: false, reason: 'Tidak bisa dijual.' };
+  if (!prop || prop.ownerId !== playerId) return { allowed: false, reason: 'Bukan milikmu.' };
+  if (prop.houses > 0) {
+    return { allowed: false, reason: 'Jual dulu seluruh rumah/hotel di kota ini.' };
+  }
+  if (prop.mortgaged) {
+    return { allowed: false, reason: 'Tebus hipotek dulu sebelum menjual properti ke Bank.' };
+  }
   return { allowed: true };
 }
 
@@ -194,10 +198,10 @@ export function canMortgage(
   if (!tile || !isPurchasableTile(tile)) return { allowed: false, reason: 'Tidak bisa dihipotek.' };
   if (!prop || prop.ownerId !== playerId) return { allowed: false, reason: 'Bukan milikmu.' };
   if (prop.mortgaged) return { allowed: false, reason: 'Sudah dalam status hipotek.' };
-  if (tile.group && groupHasHouses(state, tile.group)) {
+  if (prop.houses > 0) {
     return {
       allowed: false,
-      reason: 'Jual seluruh rumah/hotel di grup warna ini sebelum menghipotek.',
+      reason: 'Jual seluruh rumah/hotel di kota ini sebelum menghipotek.',
     };
   }
   return { allowed: true };
@@ -224,8 +228,30 @@ export function canPropertyBeTraded(state: GameState, tileId: number): boolean {
   const tile = BOARD_TILES[tileId];
   const prop = state.properties[tileId];
   if (!tile || !prop) return false;
-  if (tile.group && groupHasHouses(state, tile.group)) return false;
+  if (prop.houses > 0) return false;
   return true;
+}
+
+/** Preview rent before & after upgrading a property by 1 sequential level (0->1->2->3->4->5) */
+export function getBuildUpgradePreview(
+  state: GameState,
+  tileId: number
+): { currentLevel: number; nextLevel: number; currentRent: number; nextRent: number; cost: number } | null {
+  const tile = BOARD_TILES[tileId];
+  const prop = state.properties[tileId];
+  if (!tile || tile.kind !== 'property' || !tile.rents || !tile.houseCost || !prop) return null;
+  if (prop.houses >= 5) return null;
+
+  const currentRent = calculateRent(state, tileId, 7);
+  const nextLevel = prop.houses + 1;
+  const nextRent = tile.rents[nextLevel];
+  return {
+    currentLevel: prop.houses,
+    nextLevel,
+    currentRent,
+    nextRent,
+    cost: tile.houseCost,
+  };
 }
 
 export function getPlayerNetWorth(state: GameState, playerId: string): number {

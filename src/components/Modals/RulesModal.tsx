@@ -71,13 +71,15 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
           </section>
           <section className="p-4 rounded-xl atelier-inset">
             <h4 className="font-display font-semibold text-lg text-[#1D1A16]">
-              4. Monopoli, Rumah Joglo &amp; Hotel
+              4. Bangun Rumah Joglo &amp; Grand Hotel
             </h4>
             <p className="mt-1">
-              Menguasai seluruh kota dalam satu grup warna menggandakan sewa tanah kosong menjadi{' '}
-              <strong className="text-[#1D1A16]">2× lipat</strong> dan membuka izin pembangunan
-              (hingga 4 Rumah Joglo lalu 1 Grand Hotel) mengikuti{' '}
-              <strong className="text-[#1D1A16]">aturan merata</strong>.
+              Kamu bebas membangun di properti milikmu sendiri{' '}
+              <strong className="text-[#1D1A16]">tanpa syarat monopoli maupun aturan merata</strong>
+              — cukup <strong className="text-[#1D1A16]">berdiri di petak kota tersebut</strong>.
+              Pembangunan dilakukan berurutan dari <strong className="text-[#1D1A16]">1–4 Rumah Joglo</strong>{' '}
+              hingga <strong className="text-[#1D1A16]">Grand Hotel</strong>. Saat singgah di kotamu
+              sendiri, pop-out pembangunan beserta simulasi sewa baru akan otomatis muncul.
             </p>
           </section>
           <section className="p-4 rounded-xl atelier-inset">

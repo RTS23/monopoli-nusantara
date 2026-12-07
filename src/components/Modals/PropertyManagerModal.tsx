@@ -1,14 +1,16 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Crown, Home, Lock, Minus, Plus, Unlock, X } from 'lucide-react';
+import { Banknote, Crown, Home, Lock, Minus, Plus, Unlock, X } from 'lucide-react';
 import { BOARD_TILES, COLOR_GROUP_META } from '../../engine/boardData';
 import {
   canBuildHouse,
   canMortgage,
   canSellHouse,
+  canSellProperty,
   canUnmortgage,
   getBankBuildingsRemaining,
   getPlayerProperties,
+  getSellPropertyValue,
   getUnmortgageCost,
   ownsFullGroup,
 } from '../../engine/rules';
@@ -97,6 +99,7 @@ export const PropertyManagerModal: React.FC<PropertyManagerModalProps> = ({
               const unmortgageCheck = debtMode
                 ? { allowed: false, reason: 'Lunasi utang terlebih dahulu.' }
                 : canUnmortgage(state, playerId, tileId);
+              const sellPropCheck = canSellProperty(state, playerId, tileId);
 
               return (
                 <div
@@ -182,16 +185,28 @@ export const PropertyManagerModal: React.FC<PropertyManagerModalProps> = ({
                     )}
 
                     {!prop.mortgaged ? (
-                      <button
-                        type="button"
-                        disabled={!mortgageCheck.allowed}
-                        title={mortgageCheck.reason ?? 'Hipotek properti'}
-                        onClick={() => onDispatch({ type: 'MORTGAGE_PROPERTY', playerId, tileId })}
-                        className="atelier-btn px-2.5 py-1.5 rounded-lg bg-[#F4E5E5] disabled:opacity-35 text-[#8F2D2D] font-semibold text-xs flex items-center gap-1 cursor-pointer"
-                      >
-                        <Lock className="w-3 h-3" />
-                        Hipotek (+{formatRupiahShort(tile.mortgageValue ?? 0)})
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={!mortgageCheck.allowed}
+                          title={mortgageCheck.reason ?? 'Hipotek properti'}
+                          onClick={() => onDispatch({ type: 'MORTGAGE_PROPERTY', playerId, tileId })}
+                          className="atelier-btn px-2.5 py-1.5 rounded-lg bg-[#F4E5E5] disabled:opacity-35 text-[#8F2D2D] font-semibold text-xs flex items-center gap-1 cursor-pointer"
+                        >
+                          <Lock className="w-3 h-3" />
+                          Hipotek (+{formatRupiahShort(tile.mortgageValue ?? 0)})
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!sellPropCheck.allowed}
+                          title={sellPropCheck.reason ?? 'Jual properti kembali ke Bank (+50%)'}
+                          onClick={() => onDispatch({ type: 'SELL_PROPERTY', playerId, tileId })}
+                          className="atelier-btn px-2.5 py-1.5 rounded-lg bg-[#F3EDE2] disabled:opacity-35 text-[#1D1A16] font-semibold text-xs flex items-center gap-1 cursor-pointer"
+                        >
+                          <Banknote className="w-3 h-3 text-[#8C6D3F]" />
+                          Jual (+{formatRupiahShort(getSellPropertyValue(tile))})
+                        </button>
+                      </>
                     ) : (
                       !debtMode && (
                         <button

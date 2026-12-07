@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { getNextBotAction } from '../aiBot';
 import { BOARD_TILES, JAIL_BAIL_AMOUNT, JAIL_TILE_ID } from '../boardData';
 import { applyGameAction, createInitialGameState } from '../gameReducer';
-import { calculateRent, canBuildHouse, canMortgage, canSellHouse, getUnmortgageCost } from '../rules';
+import {
+  calculateRent,
+  canBuildHouse,
+  canMortgage,
+  canSellHouse,
+  canSellProperty,
+  getUnmortgageCost,
+} from '../rules';
 import { PlayerSetupConfig } from '../types';
 
 function makeTwoPlayers(): PlayerSetupConfig[] {
@@ -138,34 +145,37 @@ describe('Monopoli Nusantara Game Engine', () => {
     expect(calculateRent(state, 12, 8)).toBe(800_000);
   });
 
-  it('enforces even-build, even-sell, mortgage and unmortgage rules', () => {
+  it('allows sequential on-tile building (1->4->Hotel) without monopoly/even-building, plus sell property & mortgage', () => {
     let state = createInitialGameState(makeTwoPlayers());
+    // Own only tile 1 (NO monopoly needed!)
     state.properties[1] = { ownerId: 'p1', houses: 0, mortgaged: false };
-    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
 
-    // Build 1st house on tile 1 -> OK
-    expect(canBuildHouse(state, 'p1', 1).allowed).toBe(true);
-    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 1 }).state;
-    expect(state.properties[1].houses).toBe(1);
-
-    // Cannot build 2nd house on tile 1 until tile 3 has 1 house!
+    // Must be standing on tile 1 to build!
+    state.players[0].position = 0;
     expect(canBuildHouse(state, 'p1', 1).allowed).toBe(false);
-    expect(canBuildHouse(state, 'p1', 3).allowed).toBe(true);
 
-    // Cannot mortgage tile 3 while tile 1 has a house
-    expect(canMortgage(state, 'p1', 3).allowed).toBe(false);
+    // Move p1 onto tile 1 -> can freely build sequentially 1 -> 2 -> 3 -> 4 -> 5 (Grand Hotel)
+    state.players[0].position = 1;
+    expect(canBuildHouse(state, 'p1', 1).allowed).toBe(true);
+    for (let lvl = 1; lvl <= 5; lvl++) {
+      state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 1 }).state;
+      expect(state.properties[1].houses).toBe(lvl);
+    }
+    // Max level reached (Grand Hotel)
+    expect(canBuildHouse(state, 'p1', 1).allowed).toBe(false);
 
-    // Build house on tile 3, then test even-sell
-    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 3 }).state;
-    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 1 }).state;
-    expect(canSellHouse(state, 'p1', 3).allowed).toBe(false); // tile 1 has 2 houses, must sell tile 1 first
-    expect(canSellHouse(state, 'p1', 1).allowed).toBe(true);
+    // Cannot mortgage or sell property while it still has buildings
+    expect(canMortgage(state, 'p1', 1).allowed).toBe(false);
+    expect(canSellProperty(state, 'p1', 1).allowed).toBe(false);
 
-    // Sell all houses and test mortgage + unmortgage (55%)
-    state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 1 }).state;
-    state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 1 }).state;
-    state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 3 }).state;
+    // Sell all 5 levels freely (no even-sell restriction)
+    for (let i = 0; i < 5; i++) {
+      expect(canSellHouse(state, 'p1', 1).allowed).toBe(true);
+      state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 1 }).state;
+    }
+    expect(state.properties[1].houses).toBe(0);
 
+    // Test mortgage + unmortgage (55%)
     const cashBeforeMortgage = state.players[0].cash;
     state = applyGameAction(state, { type: 'MORTGAGE_PROPERTY', playerId: 'p1', tileId: 1 }).state;
     expect(state.properties[1].mortgaged).toBe(true);
@@ -176,6 +186,22 @@ describe('Monopoli Nusantara Game Engine', () => {
     state = applyGameAction(state, { type: 'UNMORTGAGE_PROPERTY', playerId: 'p1', tileId: 1 }).state;
     expect(state.properties[1].mortgaged).toBe(false);
     expect(state.players[0].cash).toBe(cashBeforeMortgage + 300_000 - 330_000);
+
+    // Test SELL_PROPERTY back to Bank (50% refund & releases tile!)
+    const cashBeforeSell = state.players[0].cash;
+    const sellRes = applyGameAction(state, { type: 'SELL_PROPERTY', playerId: 'p1', tileId: 1 });
+    state = sellRes.state;
+    expect(state.properties[1]).toBeUndefined();
+    expect(state.players[0].cash).toBe(cashBeforeSell + 300_000);
+    expect(sellRes.events.some((e) => e.type === 'PROPERTY_SOLD')).toBe(true);
+
+    // Test OWN_PROPERTY_LANDED triggers when landing on own unmortgaged property
+    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    state.players[0].position = 0;
+    state.phase = 'WAITING_ROLL';
+    const landRes = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [1, 2] });
+    expect(landRes.state.players[0].position).toBe(3);
+    expect(landRes.events.some((e) => e.type === 'OWN_PROPERTY_LANDED' && e.tileId === 3)).toBe(true);
   });
 
   it('handles jail bail, jail free card, and mandatory 3rd turn exit', () => {

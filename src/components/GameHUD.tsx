@@ -12,6 +12,7 @@ import {
   Eye,
   Gavel,
   Globe,
+  Hammer,
   History,
   KeyRound,
   Lock,
@@ -28,7 +29,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { BOARD_TILES, COLOR_GROUP_META, JAIL_BAIL_AMOUNT } from '../engine/boardData';
-import { calculateRent, getPlayerNetWorth, getPlayerProperties, isPurchasableTile } from '../engine/rules';
+import {
+  calculateRent,
+  canBuildHouse,
+  getPlayerNetWorth,
+  getPlayerProperties,
+  isPurchasableTile,
+} from '../engine/rules';
 import { GameAction, GameState } from '../engine/types';
 import { formatRupiah, formatRupiahShort } from '../utils/format';
 import { AnimatedRupiah } from './AnimatedNumber';
@@ -50,6 +57,7 @@ interface GameHUDProps {
   onToggleFastMode: () => void;
   onDispatch: (action: GameAction) => void;
   onInspectProperty: (tileId: number) => void;
+  onOpenBuildHere: (tileId: number) => void;
   onOpenPropertyManager: () => void;
   onOpenTrade: () => void;
   onOpenRules: () => void;
@@ -72,6 +80,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleFastMode,
   onDispatch,
   onInspectProperty,
+  onOpenBuildHere,
   onOpenPropertyManager,
   onOpenTrade,
   onOpenRules,
@@ -97,6 +106,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     !isAnimating &&
     !current.isBot &&
     (state.phase === 'WAITING_ROLL' || state.phase === 'TURN_END');
+
+  const canBuildOnCurrentTile =
+    canManageOrTrade && canBuildHouse(state, current.id, current.position).allowed;
+  const currentPropHouses = state.properties[current.position]?.houses ?? 0;
 
   const logDotColor = (type: GameState['logs'][number]['type']) => {
     switch (type) {
@@ -797,6 +810,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* BOTTOM-CENTER: Sleek Collector Action Dock */}
       <div className="flex flex-col items-center gap-2 pb-0.5 sm:pb-1">
+        {canBuildOnCurrentTile && currentTile && (
+          <div className="pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => onOpenBuildHere(current.position)}
+              className="atelier-btn px-4 py-1.5 rounded-full bg-[#FAF7F1] border-[#B08D57]/60 text-[#1D1A16] font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Hammer className="w-3.5 h-3.5 text-[#8C6D3F]" strokeWidth={1.8} />
+              <span>
+                {currentPropHouses === 4
+                  ? `Upgrade Grand Hotel di ${currentTile.shortName}`
+                  : `Bangun Rumah di ${currentTile.shortName}`}
+              </span>
+            </button>
+          </div>
+        )}
+
         {canControlCurrent && state.phase === 'WAITING_ROLL' && current.inJail && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap justify-center">
             <button

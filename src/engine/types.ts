@@ -214,6 +214,7 @@ export type GameAction =
   | { type: 'RESOLVE_CARD'; playerId: string }
   | { type: 'BUILD_HOUSE'; playerId: string; tileId: number }
   | { type: 'SELL_HOUSE'; playerId: string; tileId: number }
+  | { type: 'SELL_PROPERTY'; playerId: string; tileId: number }
   | { type: 'MORTGAGE_PROPERTY'; playerId: string; tileId: number }
   | { type: 'UNMORTGAGE_PROPERTY'; playerId: string; tileId: number }
   | { type: 'PROPOSE_TRADE'; offer: TradeOffer }
@@ -244,6 +245,8 @@ export type GameEvent =
       counterpartyId?: string | 'bank';
     }
   | { type: 'PROPERTY_BOUGHT'; playerId: string; tileId: number; price: number }
+  | { type: 'PROPERTY_SOLD'; playerId: string; tileId: number; price: number }
+  | { type: 'OWN_PROPERTY_LANDED'; playerId: string; tileId: number }
   | { type: 'CARD_DRAWN'; playerId: string; deck: CardDeckType; card: GameCard }
   | { type: 'HOUSE_BUILT'; playerId: string; tileId: number; newLevel: number }
   | { type: 'HOUSE_SOLD'; playerId: string; tileId: number; newLevel: number }

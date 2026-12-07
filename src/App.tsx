@@ -3,12 +3,16 @@ import { soundEngine } from './audio/soundEngine';
 import {
   AnimationOverlay,
   BannerNotice,
+  BuildShowcaseEffect,
   FloatingCashItem,
+  SellShowcaseEffect,
   StampEffect,
+  TradeShowcaseEffect,
 } from './components/AnimationOverlay';
 import { GameHUD } from './components/GameHUD';
 import { LobbyScreen } from './components/LobbyScreen';
 import { AuctionModal } from './components/Modals/AuctionModal';
+import { BuildPopoutModal } from './components/Modals/BuildPopoutModal';
 import { CardFlipModal } from './components/Modals/CardFlipModal';
 import { DebtModal } from './components/Modals/DebtModal';
 import { PropertyManagerModal } from './components/Modals/PropertyManagerModal';
@@ -16,10 +20,11 @@ import { PropertyModal } from './components/Modals/PropertyModal';
 import { RulesModal } from './components/Modals/RulesModal';
 import { TradeModal } from './components/Modals/TradeModal';
 import { VictoryModal } from './components/Modals/VictoryModal';
-import { CameraMode, ThreeBoardCanvas } from './components/ThreeBoardCanvas';
+import { CameraMode, SceneEffect, ThreeBoardCanvas } from './components/ThreeBoardCanvas';
 import { getNextBotAction } from './engine/aiBot';
-import { BOARD_TILES, PLAYER_COLORS, TOKENS } from './engine/boardData';
+import { BOARD_TILES, COLOR_GROUP_META, PLAYER_COLORS, TOKENS } from './engine/boardData';
 import { applyGameAction, createInitialGameState } from './engine/gameReducer';
+import { calculateRent } from './engine/rules';
 import {
   GameAction,
   GameEvent,
@@ -28,7 +33,7 @@ import {
   PlayerSetupConfig,
 } from './engine/types';
 import { NetMessage, OnlineLobbyState, P2PManager } from './net/p2pManager';
-import { generateRoomCode } from './utils/format';
+import { formatRupiahShort, generateRoomCode } from './utils/format';
 import { clearLocalGame, loadLocalGame, saveLocalGame } from './utils/storage';
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
@@ -77,6 +82,7 @@ export default function App() {
   const [displayPositions, setDisplayPositions] = useState<Record<string, number>>({});
   const [highlightedTileId, setHighlightedTileId] = useState<number | null>(null);
   const [diceRollKey, setDiceRollKey] = useState(0);
+  const [sceneFx, setSceneFx] = useState<SceneEffect | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
   const animRunIdRef = useRef(0);
 
@@ -87,13 +93,41 @@ export default function App() {
   const [jailSlam, setJailSlam] = useState<{ id: string; playerName: string; reason: string } | null>(
     null
   );
+  const [buildShowcase, setBuildShowcase] = useState<BuildShowcaseEffect | null>(null);
+  const [tradeShowcase, setTradeShowcase] = useState<TradeShowcaseEffect | null>(null);
+  const [sellShowcase, setSellShowcase] = useState<SellShowcaseEffect | null>(null);
 
   // UI Modals & Audio
   const [inspectedTileId, setInspectedTileId] = useState<number | null>(null);
+  const [buildPopoutTileId, setBuildPopoutTileId] = useState<number | null>(null);
   const [showPropertyManager, setShowPropertyManager] = useState(false);
   const [showTradeModal, setShowTradeModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+
+  const showTempBuildShowcase = useCallback((item: Omit<BuildShowcaseEffect, 'id'>) => {
+    const id = `bs_${Date.now()}_${Math.random()}`;
+    setBuildShowcase({ id, ...item });
+    window.setTimeout(() => {
+      setBuildShowcase((prev) => (prev?.id === id ? null : prev));
+    }, 1650);
+  }, []);
+
+  const showTempTradeShowcase = useCallback((item: Omit<TradeShowcaseEffect, 'id'>) => {
+    const id = `ts_${Date.now()}_${Math.random()}`;
+    setTradeShowcase({ id, ...item });
+    window.setTimeout(() => {
+      setTradeShowcase((prev) => (prev?.id === id ? null : prev));
+    }, 2000);
+  }, []);
+
+  const showTempSellShowcase = useCallback((item: Omit<SellShowcaseEffect, 'id'>) => {
+    const id = `ss_${Date.now()}_${Math.random()}`;
+    setSellShowcase({ id, ...item });
+    window.setTimeout(() => {
+      setSellShowcase((prev) => (prev?.id === id ? null : prev));
+    }, 1600);
+  }, []);
 
   const showTempBanner = useCallback(
     (title: string, subtitle: string | undefined, tone: BannerNotice['tone']) => {
@@ -205,19 +239,80 @@ export default function App() {
 
             case 'HOUSE_BUILT': {
               const tile = BOARD_TILES[ev.tileId];
+              const colorHex = tile.group ? COLOR_GROUP_META[tile.group].hex : '#1F3A2E';
+              const newRent = calculateRent(nextState, ev.tileId, 7);
               soundEngine.playBuild();
-              showTempStamp(
-                ev.newLevel === 5 ? 'HOTEL BERDIRI!' : 'RUMAH DIBANGUN!',
-                `${tile.name} (${ev.newLevel === 5 ? 'Hotel' : `${ev.newLevel} Rumah`})`,
-                ev.newLevel === 5 ? 'red' : 'emerald'
-              );
-              await sleep(280);
+              setSceneFx({
+                id: `fx_b_${Date.now()}_${Math.random()}`,
+                type: 'BUILD',
+                tileId: ev.tileId,
+                isHotel: ev.newLevel === 5,
+              });
+              showTempBuildShowcase({
+                tileName: tile.name,
+                playerName: getName(ev.playerId),
+                newLevel: ev.newLevel,
+                newRent,
+                colorHex,
+              });
+              if (ev.newLevel >= 5) {
+                setBuildPopoutTileId((prev) => (prev === ev.tileId ? null : prev));
+              }
+              await sleep(fastModeRef.current ? 320 : 540);
               break;
             }
 
             case 'HOUSE_SOLD': {
+              const tile = BOARD_TILES[ev.tileId];
+              const refund = Math.floor((tile.houseCost ?? 0) / 2);
               soundEngine.playCashGain();
-              await sleep(140);
+              setSceneFx({
+                id: `fx_sb_${Date.now()}_${Math.random()}`,
+                type: 'SELL_BUILDING',
+                tileId: ev.tileId,
+                wasHotel: ev.newLevel === 4,
+              });
+              showTempSellShowcase({
+                kind: 'building',
+                tileName: tile.name,
+                playerName: getName(ev.playerId),
+                refund,
+                remainingLevel: ev.newLevel,
+              });
+              await sleep(fastModeRef.current ? 240 : 420);
+              break;
+            }
+
+            case 'PROPERTY_SOLD': {
+              const tile = BOARD_TILES[ev.tileId];
+              soundEngine.playStamp();
+              setSceneFx({
+                id: `fx_sp_${Date.now()}_${Math.random()}`,
+                type: 'SELL_PROPERTY',
+                tileId: ev.tileId,
+              });
+              showTempSellShowcase({
+                kind: 'property',
+                tileName: tile.name,
+                playerName: getName(ev.playerId),
+                refund: ev.price,
+              });
+              setBuildPopoutTileId((prev) => (prev === ev.tileId ? null : prev));
+              await sleep(fastModeRef.current ? 280 : 480);
+              break;
+            }
+
+            case 'OWN_PROPERTY_LANDED': {
+              const lander = nextState.players.find((p) => p.id === ev.playerId);
+              const isLocalHuman =
+                lander &&
+                !lander.isBot &&
+                (mode === 'local' || lander.peerId === myPeerId);
+              if (isLocalHuman) {
+                soundEngine.playTileSelect();
+                setBuildPopoutTileId(ev.tileId);
+              }
+              await sleep(160);
               break;
             }
 
@@ -279,9 +374,40 @@ export default function App() {
             }
 
             case 'TRADE_COMPLETED': {
+              const offer = ev.offer;
+              const fromP = nextState.players.find((p) => p.id === offer.fromPlayerId);
+              const toP = nextState.players.find((p) => p.id === offer.toPlayerId);
+              const summarize = (props: number[], cash: number, jailCards: number) => {
+                const parts: string[] = [];
+                if (props.length > 0) {
+                  parts.push(props.map((id) => BOARD_TILES[id]?.shortName).join(', '));
+                }
+                if (cash > 0) parts.push(formatRupiahShort(cash));
+                if (jailCards > 0) parts.push(`Kartu Bebas ×${jailCards}`);
+                return parts.length > 0 ? parts.join(' + ') : '—';
+              };
               soundEngine.playTrade();
-              showTempStamp('TUKAR BERHASIL!', 'Kesepakatan properti disetujui', 'blue');
-              await sleep(340);
+              setSceneFx({
+                id: `fx_tr_${Date.now()}_${Math.random()}`,
+                type: 'TRADE',
+                fromTileIds: offer.offerProperties,
+                toTileIds: offer.requestProperties,
+                fromColor: fromP?.color ?? '#962E2E',
+                toColor: toP?.color ?? '#234770',
+              });
+              showTempTradeShowcase({
+                fromName: fromP?.name ?? 'Pemain',
+                fromColor: fromP?.color ?? '#962E2E',
+                toName: toP?.name ?? 'Pemain',
+                toColor: toP?.color ?? '#234770',
+                fromSummary: summarize(offer.offerProperties, offer.offerCash, offer.offerJailCards),
+                toSummary: summarize(
+                  offer.requestProperties,
+                  offer.requestCash,
+                  offer.requestJailCards
+                ),
+              });
+              await sleep(fastModeRef.current ? 360 : 620);
               break;
             }
 
@@ -312,7 +438,17 @@ export default function App() {
         }
       }
     },
-    [pushCashEffect, showTempBanner, showTempStamp, syncDisplayPositionsFromState]
+    [
+      mode,
+      myPeerId,
+      pushCashEffect,
+      showTempBanner,
+      showTempBuildShowcase,
+      showTempSellShowcase,
+      showTempStamp,
+      showTempTradeShowcase,
+      syncDisplayPositionsFromState,
+    ]
   );
 
   // Commit state + trigger 3D animations (+ broadcast if online host)
@@ -517,7 +653,7 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
       const current = gameStateRef.current;
       if (!current || isAnimating) return;
-      if (showPropertyManager || showTradeModal || showRulesModal || inspectedTileId !== null) return;
+      if (showPropertyManager || showTradeModal || showRulesModal || inspectedTileId !== null || buildPopoutTileId !== null) return;
       if (current.pendingTrade || current.pendingCard || current.auction || current.debt) return;
 
       const active = current.players[current.currentPlayerIndex];
@@ -535,6 +671,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    buildPopoutTileId,
     dispatchAction,
     inspectedTileId,
     isAnimating,
@@ -556,6 +693,7 @@ export default function App() {
     setHasSavedGame(true);
     setDiceRollKey(0);
     setInspectedTileId(null);
+    setBuildPopoutTileId(null);
     setShowPropertyManager(false);
     setShowTradeModal(false);
   };
@@ -681,6 +819,7 @@ export default function App() {
   );
   const anyModalOpen = Boolean(
     inspectedTileId !== null ||
+      buildPopoutTileId !== null ||
       showPropertyManager ||
       showTradeModal ||
       showRulesModal ||
@@ -720,6 +859,7 @@ export default function App() {
         displayPositions={displayPositions}
         highlightedTileId={highlightedTileId}
         diceRollKey={diceRollKey}
+        sceneFx={sceneFx}
         cameraMode={cameraMode}
         isLobby={!gameState}
         canQuickRoll={canQuickRoll}
@@ -785,12 +925,19 @@ export default function App() {
             setFastMode((v) => !v);
           }}
           onDispatch={(action) => {
+            if (action.type === 'END_TURN' || action.type === 'ROLL_DICE') {
+              setBuildPopoutTileId(null);
+            }
             if (action.type === 'END_TURN') soundEngine.playUiClick();
             dispatchAction(action);
           }}
           onInspectProperty={(tileId) => {
             soundEngine.playTileSelect();
             setInspectedTileId(tileId);
+          }}
+          onOpenBuildHere={(tileId) => {
+            soundEngine.playTileSelect();
+            setBuildPopoutTileId(tileId);
           }}
           onOpenPropertyManager={() => {
             soundEngine.playUiClick();
@@ -815,9 +962,30 @@ export default function App() {
         banner={banner}
         stamp={stamp}
         jailSlam={jailSlam}
+        buildShowcase={buildShowcase}
+        tradeShowcase={tradeShowcase}
+        sellShowcase={sellShowcase}
       />
 
       {/* Interactive Modals */}
+      {gameState &&
+        currentPlayer &&
+        !isAnimating &&
+        buildPopoutTileId !== null &&
+        currentPlayer.position === buildPopoutTileId &&
+        !showPurchaseModal &&
+        !showCardModal &&
+        !showAuctionModal &&
+        !showDebtModal && (
+          <BuildPopoutModal
+            state={gameState}
+            tileId={buildPopoutTileId}
+            playerId={currentPlayer.id}
+            isAnimating={isAnimating}
+            onDispatch={dispatchAction}
+            onClose={() => setBuildPopoutTileId(null)}
+          />
+        )}
       {gameState && currentPlayer && showPurchaseModal && (
         <PropertyModal
           state={gameState}

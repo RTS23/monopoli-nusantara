@@ -32,11 +32,25 @@ import {
 
 export type CameraMode = 'iso' | 'follow' | 'top';
 
+export type SceneEffect =
+  | { id: string; type: 'BUILD'; tileId: number; isHotel: boolean }
+  | { id: string; type: 'SELL_BUILDING'; tileId: number; wasHotel: boolean }
+  | { id: string; type: 'SELL_PROPERTY'; tileId: number }
+  | {
+      id: string;
+      type: 'TRADE';
+      fromTileIds: number[];
+      toTileIds: number[];
+      fromColor: string;
+      toColor: string;
+    };
+
 interface ThreeBoardCanvasProps {
   state: GameState | null;
   displayPositions: Record<string, number>;
   highlightedTileId: number | null;
   diceRollKey: number;
+  sceneFx?: SceneEffect | null;
   cameraMode: CameraMode;
   isLobby: boolean;
   canQuickRoll?: boolean;
@@ -92,6 +106,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
   displayPositions,
   highlightedTileId,
   diceRollKey,
+  sceneFx = null,
   cameraMode,
   isLobby,
   canQuickRoll = false,
@@ -164,9 +179,16 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
   }, [diceRollKey, state?.lastDice]);
 
   const syncSceneVisualsRef = useRef<(() => void) | null>(null);
+  const triggerSceneFxRef = useRef<((fx: SceneEffect) => void) | null>(null);
   useEffect(() => {
     syncSceneVisualsRef.current?.();
   }, [state, displayPositions, highlightedTileId]);
+
+  useEffect(() => {
+    if (sceneFx) {
+      triggerSceneFxRef.current?.(sceneFx);
+    }
+  }, [sceneFx]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -465,8 +487,215 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
 
     const pawnsGroup = new THREE.Group();
     const buildingsGroup = new THREE.Group();
+    const fxGroup = new THREE.Group();
     scene.add(pawnsGroup);
     scene.add(buildingsGroup);
+    scene.add(fxGroup);
+
+    interface ActiveFxItem {
+      obj: THREE.Object3D;
+      startTime: number;
+      duration: number;
+      update: (t: number) => void;
+      cleanup: () => void;
+    }
+    const activeFxItems: ActiveFxItem[] = [];
+
+    const spawnRingFx = (x: number, z: number, colorHex: number, maxScale = 1.65, duration = 700) => {
+      const geom = new THREE.RingGeometry(0.18, 0.28, 36);
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(x, BOARD_TOP_Y + 0.032, z);
+      fxGroup.add(mesh);
+      activeFxItems.push({
+        obj: mesh,
+        startTime: performance.now(),
+        duration,
+        update: (t) => {
+          const ease = 1 - Math.pow(1 - t, 3);
+          mesh.scale.setScalar(0.5 + ease * maxScale);
+          mat.opacity = 0.9 * (1 - t);
+        },
+        cleanup: () => {
+          fxGroup.remove(mesh);
+          geom.dispose();
+          mat.dispose();
+        },
+      });
+    };
+
+    const spawnGoldMotesFx = (x: number, z: number, colorHex: number, count = 12, duration = 850) => {
+      for (let i = 0; i < count; i++) {
+        const geom = new THREE.OctahedronGeometry(0.055, 0);
+        const mat = new THREE.MeshStandardMaterial({
+          color: colorHex,
+          emissive: colorHex,
+          emissiveIntensity: 0.45,
+          metalness: 0.85,
+          roughness: 0.2,
+          transparent: true,
+          opacity: 0.95,
+        });
+        const mote = new THREE.Mesh(geom, mat);
+        const angle = (Math.PI * 2 * i) / count + Math.random() * 0.35;
+        const spread = 0.25 + Math.random() * 0.55;
+        const peakY = 0.7 + Math.random() * 0.95;
+        mote.position.set(x, BOARD_TOP_Y + 0.08, z);
+        fxGroup.add(mote);
+        activeFxItems.push({
+          obj: mote,
+          startTime: performance.now() + Math.random() * 80,
+          duration,
+          update: (t) => {
+            const ease = 1 - Math.pow(1 - t, 2);
+            mote.position.set(
+              x + Math.cos(angle) * spread * ease,
+              BOARD_TOP_Y + 0.08 + peakY * ease,
+              z + Math.sin(angle) * spread * ease
+            );
+            mote.rotation.y = t * Math.PI * 3;
+            mote.scale.setScalar(1 - t * 0.7);
+            mat.opacity = Math.max(0, 1 - t);
+          },
+          cleanup: () => {
+            fxGroup.remove(mote);
+            geom.dispose();
+            mat.dispose();
+          },
+        });
+      }
+    };
+
+    const spawnFlyingDeedFx = (
+      fromPos: { x: number; z: number },
+      toPos: { x: number; z: number },
+      ribbonColorHex: string,
+      duration = 950
+    ) => {
+      const group = new THREE.Group();
+      const cardGeom = new THREE.BoxGeometry(0.56, 0.035, 0.74);
+      const cardMat = new THREE.MeshStandardMaterial({
+        color: 0xfaf7f1,
+        roughness: 0.42,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.98,
+      });
+      const card = new THREE.Mesh(cardGeom, cardMat);
+      group.add(card);
+
+      const bandGeom = new THREE.BoxGeometry(0.565, 0.04, 0.16);
+      const bandMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(ribbonColorHex),
+        roughness: 0.3,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.98,
+      });
+      const band = new THREE.Mesh(bandGeom, bandMat);
+      band.position.z = -0.24;
+      group.add(band);
+
+      group.position.set(fromPos.x, BOARD_TOP_Y + 0.15, fromPos.z);
+      fxGroup.add(group);
+      activeFxItems.push({
+        obj: group,
+        startTime: performance.now(),
+        duration,
+        update: (t) => {
+          const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+          const x = fromPos.x + (toPos.x - fromPos.x) * ease;
+          const z = fromPos.z + (toPos.z - fromPos.z) * ease;
+          const arcY = BOARD_TOP_Y + 0.18 + Math.sin(t * Math.PI) * 2.6;
+          group.position.set(x, arcY, z);
+          group.rotation.y = ease * Math.PI * 2;
+          group.rotation.x = Math.sin(t * Math.PI) * 0.35;
+          const fade = t > 0.82 ? (1 - t) / 0.18 : 1;
+          cardMat.opacity = fade;
+          bandMat.opacity = fade;
+        },
+        cleanup: () => {
+          fxGroup.remove(group);
+          cardGeom.dispose();
+          cardMat.dispose();
+          bandGeom.dispose();
+          bandMat.dispose();
+        },
+      });
+    };
+
+    const spawnRisingSellFx = (x: number, z: number, colorHex: number, duration = 780) => {
+      const geom = new THREE.BoxGeometry(0.5, 0.04, 0.68);
+      const mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        emissive: 0xc5a467,
+        emissiveIntensity: 0.35,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const plaque = new THREE.Mesh(geom, mat);
+      plaque.position.set(x, BOARD_TOP_Y + 0.1, z);
+      fxGroup.add(plaque);
+      activeFxItems.push({
+        obj: plaque,
+        startTime: performance.now(),
+        duration,
+        update: (t) => {
+          const ease = 1 - Math.pow(1 - t, 3);
+          plaque.position.y = BOARD_TOP_Y + 0.1 + ease * 1.9;
+          plaque.rotation.y = ease * Math.PI * 1.5;
+          plaque.scale.setScalar(1 - ease * 0.45);
+          mat.opacity = 0.92 * (1 - t);
+        },
+        cleanup: () => {
+          fxGroup.remove(plaque);
+          geom.dispose();
+          mat.dispose();
+        },
+      });
+    };
+
+    triggerSceneFxRef.current = (fx: SceneEffect) => {
+      if (fx.type === 'BUILD') {
+        const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
+        if (!tf) return;
+        spawnRingFx(tf.x, tf.z, fx.isHotel ? 0x8f2d2d : 0xc8a664, fx.isHotel ? 2.4 : 1.7, 780);
+        if (fx.isHotel) {
+          spawnRingFx(tf.x, tf.z, 0xd4b16a, 2.9, 960);
+        }
+        spawnGoldMotesFx(tf.x, tf.z, fx.isHotel ? 0xe0b341 : 0xc8a664, fx.isHotel ? 16 : 10, 900);
+      } else if (fx.type === 'SELL_BUILDING' || fx.type === 'SELL_PROPERTY') {
+        const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
+        if (!tf) return;
+        spawnRingFx(tf.x, tf.z, 0x2b5e46, 1.85, 760);
+        spawnRisingSellFx(tf.x, tf.z, fx.type === 'SELL_PROPERTY' ? 0xfaf7f1 : 0x2d664b, 800);
+        spawnGoldMotesFx(tf.x, tf.z, 0x2b5e46, 10, 820);
+      } else if (fx.type === 'TRADE') {
+        const center = { x: 0, z: 0 };
+        for (const tid of fx.fromTileIds) {
+          const tf = ALL_TILE_TRANSFORMS_3D[tid];
+          if (!tf) continue;
+          spawnRingFx(tf.x, tf.z, 0xc8a664, 1.8, 820);
+          const destTf = fx.toTileIds.length > 0 ? ALL_TILE_TRANSFORMS_3D[fx.toTileIds[0]] : center;
+          spawnFlyingDeedFx({ x: tf.x, z: tf.z }, destTf ?? center, fx.toColor, 980);
+        }
+        for (const tid of fx.toTileIds) {
+          const tf = ALL_TILE_TRANSFORMS_3D[tid];
+          if (!tf) continue;
+          spawnRingFx(tf.x, tf.z, 0xc8a664, 1.8, 820);
+          const destTf = fx.fromTileIds.length > 0 ? ALL_TILE_TRANSFORMS_3D[fx.fromTileIds[0]] : center;
+          spawnFlyingDeedFx({ x: tf.x, z: tf.z }, destTf ?? center, fx.fromColor, 980);
+        }
+        spawnGoldMotesFx(0, 0, 0xd4b16a, 14, 960);
+      }
+    };
 
     interface PawnAnimState {
       mesh: THREE.Group;
@@ -560,6 +789,8 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           if (level > 0) {
             const isHotel = level === 5;
             const count = isHotel ? 1 : level;
+            const prevCount = prevList.length;
+            const targetScale = !isHotel && count === 4 ? 0.86 : 1.0;
             for (let i = 0; i < count; i++) {
               const house = activeModels
                 ? cloneHeirloomModel(
@@ -569,9 +800,17 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
                   )
                 : buildFallbackBuilding(isHotel);
               const pos = getBuildingWorldPosition(tile.id, i, count, isHotel);
-              house.position.set(pos.x, BOARD_TOP_Y, pos.z);
+              const isNewlyPlaced = isHotel || i >= prevCount;
+              house.position.set(pos.x, isNewlyPlaced ? BOARD_TOP_Y + 1.45 : BOARD_TOP_Y, pos.z);
               house.rotation.y = pos.rotY;
-              house.userData = { spawnTime: performance.now() };
+              house.userData = {
+                spawnTime: isNewlyPlaced ? performance.now() : 0,
+                targetScale,
+                dropAnim: isNewlyPlaced,
+              };
+              if (!isNewlyPlaced) {
+                house.scale.setScalar(targetScale);
+              }
               buildingsGroup.add(house);
               nextList.push(house);
             }
@@ -866,13 +1105,38 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         mesh.position.y += (baseY + lifted - mesh.position.y) * 0.18;
       }
 
-      // Smooth architectural placement settle for Joglo houses & villas
+      // Smooth architectural drop-in + settle for Rumah Joglo & Grand Hotel
       for (const list of tileBuildings.values()) {
         for (const house of list) {
+          const targetScale = (house.userData.targetScale as number) ?? 1;
           const spawnTime = (house.userData.spawnTime as number) ?? 0;
-          const age = Math.min(1, (now - spawnTime) / 360);
-          const s = age < 1 ? 0.35 + 0.65 * Math.sin((age * Math.PI) / 2) : 1;
-          house.scale.setScalar(s);
+          if (spawnTime > 0 && house.userData.dropAnim) {
+            const age = Math.min(1, (now - spawnTime) / 520);
+            // Smooth drop from above with subtle weighted bounce settle
+            const dropEase = 1 - Math.pow(1 - age, 3);
+            const settleBounce = age > 0.72 ? Math.sin(((age - 0.72) / 0.28) * Math.PI) * 0.08 : 0;
+            house.position.y = BOARD_TOP_Y + (1 - dropEase) * 1.45 + settleBounce;
+            const scaleEase = Math.min(1, age * 1.6);
+            house.scale.setScalar(targetScale * (0.45 + 0.55 * scaleEase));
+            if (age >= 1) {
+              house.position.y = BOARD_TOP_Y;
+              house.scale.setScalar(targetScale);
+              house.userData.dropAnim = false;
+            }
+          }
+        }
+      }
+
+      // Tick transient 3D visual effects (build rings, gold motes, flying trade deeds, sell plaques)
+      for (let i = activeFxItems.length - 1; i >= 0; i--) {
+        const fx = activeFxItems[i];
+        const elapsed = now - fx.startTime;
+        if (elapsed < 0) continue;
+        const t = Math.min(1, elapsed / fx.duration);
+        fx.update(t);
+        if (t >= 1) {
+          fx.cleanup();
+          activeFxItems.splice(i, 1);
         }
       }
 
