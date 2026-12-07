@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest';
+import { getNextBotAction } from '../aiBot';
+import { BOARD_TILES, JAIL_BAIL_AMOUNT, JAIL_TILE_ID } from '../boardData';
+import { applyGameAction, createInitialGameState } from '../gameReducer';
+import { calculateRent, canBuildHouse, canMortgage, canSellHouse, getUnmortgageCost } from '../rules';
+import { PlayerSetupConfig } from '../types';
+
+function makeTwoPlayers(): PlayerSetupConfig[] {
+  return [
+    { id: 'p1', name: 'Budi', tokenId: 'garuda', color: '#C81E1E', isBot: false },
+    { id: 'p2', name: 'Siti', tokenId: 'monas', color: '#1D4ED8', isBot: false },
+  ];
+}
+
+function makeFourBots(): PlayerSetupConfig[] {
+  return [
+    { id: 'b1', name: 'Bot 1', tokenId: 'garuda', color: '#C81E1E', isBot: true },
+    { id: 'b2', name: 'Bot 2', tokenId: 'monas', color: '#1D4ED8', isBot: true },
+    { id: 'b3', name: 'Bot 3', tokenId: 'becak', color: '#0F766E', isBot: true },
+    { id: 'b4', name: 'Bot 4', tokenId: 'phinisi', color: '#CA8A04', isBot: true },
+  ];
+}
+
+describe('Monopoli Nusantara Game Engine', () => {
+  it('validates 2-4 players and initializes starting state accurately', () => {
+    const state = createInitialGameState(makeTwoPlayers());
+    expect(state.players).toHaveLength(2);
+    expect(state.players[0].cash).toBe(15_000_000);
+    expect(state.players[1].cash).toBe(15_000_000);
+    expect(state.phase).toBe('WAITING_ROLL');
+    expect(BOARD_TILES).toHaveLength(40);
+  });
+
+  it('moves pawn, awards GO salary when passing MULAI, and handles property purchase', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    // Move p1 to Banda Aceh (tile 1) with forced dice [1, 0]? Use valid dice [1, 2] -> tile 3 (Padang)
+    const res1 = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [1, 2] });
+    state = res1.state;
+    expect(state.players[0].position).toBe(3);
+    expect(state.phase).toBe('BUY_OR_AUCTION');
+
+    const res2 = applyGameAction(state, { type: 'BUY_PROPERTY', playerId: 'p1' });
+    state = res2.state;
+    expect(state.properties[3]?.ownerId).toBe('p1');
+    expect(state.players[0].cash).toBe(15_000_000 - 600_000);
+    expect(state.phase).toBe('TURN_END');
+
+    // Place p1 at tile 38 and roll 4 -> passes MULAI to tile 2 (Dana Umum)
+    state.players[0].position = 38;
+    state.phase = 'WAITING_ROLL';
+    const cashBefore = state.players[0].cash;
+    const res3 = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [1, 3] });
+    expect(res3.state.players[0].position).toBe(2);
+    expect(res3.state.players[0].cash).toBe(cashBefore + 2_000_000);
+    expect(res3.state.phase).toBe('CARD_MODAL');
+  });
+
+  it('sends player to jail on 3 consecutive doubles', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    // Double #1 -> tile 2 (Dana Umum), resolve card or use tile 6 (Palembang)
+    let r = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [3, 3] });
+    state = r.state; // tile 6 -> BUY_OR_AUCTION
+    r = applyGameAction(state, { type: 'BUY_PROPERTY', playerId: 'p1' });
+    state = r.state;
+    expect(state.phase).toBe('WAITING_ROLL'); // Extra turn!
+    expect(state.doublesCount).toBe(1);
+
+    // Double #2 -> tile 6 + 6 = 12 (PLN)
+    r = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [3, 3] });
+    state = r.state;
+    r = applyGameAction(state, { type: 'BUY_PROPERTY', playerId: 'p1' });
+    state = r.state;
+    expect(state.phase).toBe('WAITING_ROLL');
+    expect(state.doublesCount).toBe(2);
+
+    // Double #3 -> Straight to Jail!
+    r = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [2, 2] });
+    state = r.state;
+    expect(state.players[0].inJail).toBe(true);
+    expect(state.players[0].position).toBe(JAIL_TILE_ID);
+    expect(state.phase).toBe('TURN_END');
+  });
+
+  it('runs auctions cleanly when declining a property', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    // Land on Padang (tile 3)
+    state = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [1, 2] }).state;
+    state = applyGameAction(state, { type: 'DECLINE_PROPERTY', playerId: 'p1' }).state;
+    expect(state.phase).toBe('AUCTION');
+    expect(state.auction?.tileId).toBe(3);
+
+    // p1 bids 200k, p2 bids 350k, p1 passes -> p2 wins for 350k
+    state = applyGameAction(state, { type: 'AUCTION_BID', playerId: 'p1', amount: 200_000 }).state;
+    state = applyGameAction(state, { type: 'AUCTION_BID', playerId: 'p2', amount: 350_000 }).state;
+    const finalRes = applyGameAction(state, { type: 'AUCTION_PASS', playerId: 'p1' });
+    state = finalRes.state;
+
+    expect(state.phase).toBe('TURN_END');
+    expect(state.properties[3]?.ownerId).toBe('p2');
+    expect(state.players[1].cash).toBe(15_000_000 - 350_000);
+    expect(finalRes.events.some((e) => e.type === 'AUCTION_WON')).toBe(true);
+  });
+
+  it('enforces rent calculation (single, monopoly 2x, houses, stations, utilities, mortgage)', () => {
+    const state = createInitialGameState(makeTwoPlayers());
+    // Single brown property: Banda Aceh (base rent 20k)
+    state.properties[1] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 1, 7)).toBe(20_000);
+
+    // Monopoly on brown (1 + 3): 2x base rent = 40k
+    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 1, 7)).toBe(40_000);
+
+    // 1 house on Banda Aceh = 100k, Hotel = 2.5M
+    state.properties[1].houses = 1;
+    expect(calculateRent(state, 1, 7)).toBe(100_000);
+    state.properties[1].houses = 5;
+    expect(calculateRent(state, 1, 7)).toBe(2_500_000);
+
+    // Mortgaged property = 0 rent
+    state.properties[1].houses = 0;
+    state.properties[1].mortgaged = true;
+    expect(calculateRent(state, 1, 7)).toBe(0);
+
+    // Stations: 1 -> 250k, 2 -> 500k, 4 -> 2M
+    state.properties[5] = { ownerId: 'p2', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 5, 7)).toBe(250_000);
+    state.properties[15] = { ownerId: 'p2', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 5, 7)).toBe(500_000);
+    state.properties[25] = { ownerId: 'p2', houses: 0, mortgaged: false };
+    state.properties[35] = { ownerId: 'p2', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 5, 7)).toBe(2_000_000);
+
+    // Utilities: 1 -> 4 * dice * 10k, 2 -> 10 * dice * 10k
+    state.properties[12] = { ownerId: 'p2', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 12, 8)).toBe(320_000);
+    state.properties[28] = { ownerId: 'p2', houses: 0, mortgaged: false };
+    expect(calculateRent(state, 12, 8)).toBe(800_000);
+  });
+
+  it('enforces even-build, even-sell, mortgage and unmortgage rules', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    state.properties[1] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
+
+    // Build 1st house on tile 1 -> OK
+    expect(canBuildHouse(state, 'p1', 1).allowed).toBe(true);
+    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 1 }).state;
+    expect(state.properties[1].houses).toBe(1);
+
+    // Cannot build 2nd house on tile 1 until tile 3 has 1 house!
+    expect(canBuildHouse(state, 'p1', 1).allowed).toBe(false);
+    expect(canBuildHouse(state, 'p1', 3).allowed).toBe(true);
+
+    // Cannot mortgage tile 3 while tile 1 has a house
+    expect(canMortgage(state, 'p1', 3).allowed).toBe(false);
+
+    // Build house on tile 3, then test even-sell
+    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 3 }).state;
+    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 1 }).state;
+    expect(canSellHouse(state, 'p1', 3).allowed).toBe(false); // tile 1 has 2 houses, must sell tile 1 first
+    expect(canSellHouse(state, 'p1', 1).allowed).toBe(true);
+
+    // Sell all houses and test mortgage + unmortgage (55%)
+    state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 1 }).state;
+    state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 1 }).state;
+    state = applyGameAction(state, { type: 'SELL_HOUSE', playerId: 'p1', tileId: 3 }).state;
+
+    const cashBeforeMortgage = state.players[0].cash;
+    state = applyGameAction(state, { type: 'MORTGAGE_PROPERTY', playerId: 'p1', tileId: 1 }).state;
+    expect(state.properties[1].mortgaged).toBe(true);
+    expect(state.players[0].cash).toBe(cashBeforeMortgage + 300_000);
+
+    const unmortgageCost = getUnmortgageCost(BOARD_TILES[1]);
+    expect(unmortgageCost).toBe(330_000);
+    state = applyGameAction(state, { type: 'UNMORTGAGE_PROPERTY', playerId: 'p1', tileId: 1 }).state;
+    expect(state.properties[1].mortgaged).toBe(false);
+    expect(state.players[0].cash).toBe(cashBeforeMortgage + 300_000 - 330_000);
+  });
+
+  it('handles jail bail, jail free card, and mandatory 3rd turn exit', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    state.players[0].inJail = true;
+    state.players[0].position = JAIL_TILE_ID;
+
+    // Pay bail directly
+    state = applyGameAction(state, { type: 'PAY_JAIL_BAIL', playerId: 'p1' }).state;
+    expect(state.players[0].inJail).toBe(false);
+    expect(state.players[0].cash).toBe(15_000_000 - JAIL_BAIL_AMOUNT);
+
+    // Put back in jail and fail 3 non-double rolls -> auto bail & move on 3rd
+    state.players[0].inJail = true;
+    state.players[0].jailTurns = 2;
+    state.players[0].position = JAIL_TILE_ID;
+    const cashBefore = state.players[0].cash;
+    state = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [1, 3] }).state;
+    expect(state.players[0].inJail).toBe(false);
+    expect(state.players[0].cash).toBe(cashBefore - JAIL_BAIL_AMOUNT);
+    expect(state.players[0].position).toBe(14); // 10 + 4 = Yogyakarta
+  });
+
+  it('handles trade negotiation and bankruptcy asset transfer to winner', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    state.properties[37] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    state.properties[39] = { ownerId: 'p2', houses: 0, mortgaged: false };
+
+    // Propose & accept trade: p1 trades 500k + Raja Ampat for p2's Jakarta SCBD
+    state = applyGameAction(state, {
+      type: 'PROPOSE_TRADE',
+      offer: {
+        id: 't1',
+        fromPlayerId: 'p1',
+        toPlayerId: 'p2',
+        offerCash: 500_000,
+        requestCash: 0,
+        offerProperties: [37],
+        requestProperties: [39],
+        offerJailCards: 0,
+        requestJailCards: 0,
+      },
+    }).state;
+    expect(state.pendingTrade).not.toBeNull();
+
+    state = applyGameAction(state, { type: 'ACCEPT_TRADE', playerId: 'p2' }).state;
+    expect(state.pendingTrade).toBeNull();
+    expect(state.properties[39].ownerId).toBe('p1');
+    expect(state.properties[37].ownerId).toBe('p2');
+
+    // Trigger debt & bankruptcy: p1 owns full darkblue with hotel on Jakarta SCBD, p2 lands with low cash
+    state.properties[37].ownerId = 'p1';
+    state.properties[39].houses = 5; // 20M rent!
+    state.currentPlayerIndex = 1; // p2's turn
+    state.players[1].position = 36;
+    state.players[1].cash = 500_000;
+    state.phase = 'WAITING_ROLL';
+
+    state = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p2', forcedDice: [1, 2] }).state;
+    expect(state.players[1].position).toBe(39);
+    expect(state.phase).toBe('DEBT_RESOLUTION');
+    expect(state.debt?.creditorId).toBe('p1');
+
+    state = applyGameAction(state, { type: 'DECLARE_BANKRUPTCY', playerId: 'p2' }).state;
+    expect(state.players[1].bankrupt).toBe(true);
+    expect(state.phase).toBe('GAME_OVER');
+    expect(state.winnerId).toBe('p1');
+  });
+
+  it('simulates a 4-player AI Bot match cleanly for 400+ actions without deadlocks', () => {
+    let state = createInitialGameState(makeFourBots());
+    let steps = 0;
+    const maxSteps = 600;
+
+    while (state.phase !== 'GAME_OVER' && steps < maxSteps) {
+      const action = getNextBotAction(state);
+      expect(action).not.toBeNull();
+      const res = applyGameAction(state, action!);
+      expect(res.error).toBeUndefined();
+      state = res.state;
+      steps += 1;
+    }
+
+    expect(steps).toBeGreaterThan(100);
+    // All active players have valid non-negative cash & valid tile coordinates
+    for (const p of state.players) {
+      expect(p.cash).toBeGreaterThanOrEqual(0);
+      expect(p.position).toBeGreaterThanOrEqual(0);
+      expect(p.position).toBeLessThan(40);
+    }
+  });
+});

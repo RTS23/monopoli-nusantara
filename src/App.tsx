@@ -1,0 +1,906 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { soundEngine } from './audio/soundEngine';
+import {
+  AnimationOverlay,
+  BannerNotice,
+  FloatingCashItem,
+  StampEffect,
+} from './components/AnimationOverlay';
+import { GameHUD } from './components/GameHUD';
+import { LobbyScreen } from './components/LobbyScreen';
+import { AuctionModal } from './components/Modals/AuctionModal';
+import { CardFlipModal } from './components/Modals/CardFlipModal';
+import { DebtModal } from './components/Modals/DebtModal';
+import { PropertyManagerModal } from './components/Modals/PropertyManagerModal';
+import { PropertyModal } from './components/Modals/PropertyModal';
+import { RulesModal } from './components/Modals/RulesModal';
+import { TradeModal } from './components/Modals/TradeModal';
+import { VictoryModal } from './components/Modals/VictoryModal';
+import { CameraMode, ThreeBoardCanvas } from './components/ThreeBoardCanvas';
+import { getNextBotAction } from './engine/aiBot';
+import { BOARD_TILES, PLAYER_COLORS, TOKENS } from './engine/boardData';
+import { applyGameAction, createInitialGameState } from './engine/gameReducer';
+import {
+  GameAction,
+  GameEvent,
+  GameSettings,
+  GameState,
+  PlayerSetupConfig,
+} from './engine/types';
+import { NetMessage, OnlineLobbyState, P2PManager } from './net/p2pManager';
+import { generateRoomCode } from './utils/format';
+import { clearLocalGame, loadLocalGame, saveLocalGame } from './utils/storage';
+
+const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+function getInitialRoomParam(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('room');
+  return code ? code.trim().toUpperCase() : undefined;
+}
+
+export default function App() {
+  const [gameState, setGameState] = useState<GameState | null>(null);
+  const [hasSavedGame, setHasSavedGame] = useState<boolean>(() => Boolean(loadLocalGame()));
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('iso');
+  const [fastMode, setFastMode] = useState(false);
+  const fastModeRef = useRef(false);
+  useEffect(() => {
+    fastModeRef.current = fastMode;
+  }, [fastMode]);
+  const [hoveredTile, setHoveredTile] = useState<{ tileId: number; x: number; y: number } | null>(
+    null
+  );
+
+  // Online P2P state
+  const p2pRef = useRef<P2PManager | null>(null);
+  const [onlineLobby, setOnlineLobby] = useState<OnlineLobbyState | null>(null);
+  const [onlineStatus, setOnlineStatus] = useState('');
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [isOnlineHost, setIsOnlineHost] = useState(false);
+  const [myPeerId, setMyPeerId] = useState('');
+  const initialRoomCode = useMemo(() => getInitialRoomParam(), []);
+
+  // Latest state refs for callbacks
+  const gameStateRef = useRef<GameState | null>(null);
+  const onlineLobbyRef = useRef<OnlineLobbyState | null>(null);
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
+  useEffect(() => {
+    onlineLobbyRef.current = onlineLobby;
+  }, [onlineLobby]);
+
+  // 3D Animation states
+  const [displayPositions, setDisplayPositions] = useState<Record<string, number>>({});
+  const [highlightedTileId, setHighlightedTileId] = useState<number | null>(null);
+  const [diceRollKey, setDiceRollKey] = useState(0);
+  const [isAnimating, setIsAnimating] = useState(false);
+  const animRunIdRef = useRef(0);
+
+  // Visual overlays
+  const [cashEffects, setCashEffects] = useState<FloatingCashItem[]>([]);
+  const [banner, setBanner] = useState<BannerNotice | null>(null);
+  const [stamp, setStamp] = useState<StampEffect | null>(null);
+  const [jailSlam, setJailSlam] = useState<{ id: string; playerName: string; reason: string } | null>(
+    null
+  );
+
+  // UI Modals & Audio
+  const [inspectedTileId, setInspectedTileId] = useState<number | null>(null);
+  const [showPropertyManager, setShowPropertyManager] = useState(false);
+  const [showTradeModal, setShowTradeModal] = useState(false);
+  const [showRulesModal, setShowRulesModal] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+
+  const showTempBanner = useCallback(
+    (title: string, subtitle: string | undefined, tone: BannerNotice['tone']) => {
+      const id = `bn_${Date.now()}_${Math.random()}`;
+      setBanner({ id, title, subtitle, tone });
+      window.setTimeout(() => {
+        setBanner((prev) => (prev?.id === id ? null : prev));
+      }, 2600);
+    },
+    []
+  );
+
+  const showTempStamp = useCallback(
+    (label: string, subtitle: string | undefined, color: StampEffect['color']) => {
+      const id = `st_${Date.now()}_${Math.random()}`;
+      setStamp({ id, label, subtitle, color });
+      window.setTimeout(() => {
+        setStamp((prev) => (prev?.id === id ? null : prev));
+      }, 1250);
+    },
+    []
+  );
+
+  const pushCashEffect = useCallback((playerName: string, delta: number, reason: string) => {
+    const id = `cf_${Date.now()}_${Math.random()}`;
+    setCashEffects((prev) => [...prev.slice(-3), { id, playerName, delta, reason }]);
+    window.setTimeout(() => {
+      setCashEffects((prev) => prev.filter((item) => item.id !== id));
+    }, 2400);
+  }, []);
+
+  const syncDisplayPositionsFromState = useCallback((st: GameState) => {
+    const map: Record<string, number> = {};
+    for (const p of st.players) {
+      map[p.id] = p.position;
+    }
+    setDisplayPositions(map);
+  }, []);
+
+  const playEventsSequentially = useCallback(
+    async (nextState: GameState, events: GameEvent[]) => {
+      const runId = ++animRunIdRef.current;
+      const stale = () => animRunIdRef.current !== runId;
+
+      if (events.length === 0) {
+        syncDisplayPositionsFromState(nextState);
+        return;
+      }
+
+      setIsAnimating(true);
+
+      const getName = (pid: string) =>
+        nextState.players.find((p) => p.id === pid)?.name ?? 'Pemain';
+
+      try {
+        for (const ev of events) {
+          if (stale()) return;
+
+          switch (ev.type) {
+            case 'DICE_ROLLED': {
+              soundEngine.playDiceRoll();
+              setDiceRollKey((k) => k + 1);
+              await sleep(fastModeRef.current ? 440 : 780);
+              if (stale()) return;
+              break;
+            }
+
+            case 'PAWN_MOVED': {
+              if (ev.instant) {
+                setDisplayPositions((prev) => ({ ...prev, [ev.playerId]: ev.to }));
+                setHighlightedTileId(ev.to);
+                await sleep(fastModeRef.current ? 200 : 340);
+              } else {
+                const stepMs = fastModeRef.current ? 85 : 165;
+                for (let i = 0; i < ev.path.length; i++) {
+                  if (stale()) return;
+                  const stepTile = ev.path[i];
+                  setDisplayPositions((prev) => ({ ...prev, [ev.playerId]: stepTile }));
+                  setHighlightedTileId(stepTile);
+                  soundEngine.playPawnHop(i);
+                  await sleep(stepMs);
+                }
+                await sleep(fastModeRef.current ? 75 : 140);
+              }
+              break;
+            }
+
+            case 'CASH_CHANGE': {
+              if (ev.delta >= 0) soundEngine.playCashGain();
+              else soundEngine.playCashPay();
+              pushCashEffect(getName(ev.playerId), ev.delta, ev.reason);
+              await sleep(180);
+              break;
+            }
+
+            case 'PROPERTY_BOUGHT': {
+              const tile = BOARD_TILES[ev.tileId];
+              soundEngine.playPropertyBuy();
+              showTempStamp('TERJUAL!', `${tile.name} milik ${getName(ev.playerId)}`, 'emerald');
+              await sleep(320);
+              break;
+            }
+
+            case 'CARD_DRAWN': {
+              soundEngine.playCardFlip();
+              await sleep(180);
+              break;
+            }
+
+            case 'HOUSE_BUILT': {
+              const tile = BOARD_TILES[ev.tileId];
+              soundEngine.playBuild();
+              showTempStamp(
+                ev.newLevel === 5 ? 'HOTEL BERDIRI!' : 'RUMAH DIBANGUN!',
+                `${tile.name} (${ev.newLevel === 5 ? 'Hotel' : `${ev.newLevel} Rumah`})`,
+                ev.newLevel === 5 ? 'red' : 'emerald'
+              );
+              await sleep(280);
+              break;
+            }
+
+            case 'HOUSE_SOLD': {
+              soundEngine.playCashGain();
+              await sleep(140);
+              break;
+            }
+
+            case 'PROPERTY_MORTGAGED': {
+              const tile = BOARD_TILES[ev.tileId];
+              soundEngine.playStamp();
+              showTempStamp(
+                ev.mortgaged ? 'HIPOTEK!' : 'TEBUS LUNAS!',
+                tile.name,
+                ev.mortgaged ? 'red' : 'emerald'
+              );
+              await sleep(260);
+              break;
+            }
+
+            case 'SENT_TO_JAIL': {
+              soundEngine.playJail();
+              const id = `jail_${Date.now()}`;
+              setJailSlam({ id, playerName: getName(ev.playerId), reason: ev.reason });
+              await sleep(1350);
+              if (stale()) return;
+              setJailSlam((prev) => (prev?.id === id ? null : prev));
+              break;
+            }
+
+            case 'FREED_FROM_JAIL': {
+              soundEngine.playCashGain();
+              showTempBanner(
+                'Bebas dari Penjara!',
+                `${getName(ev.playerId)} kembali bebas menjelajah Nusantara`,
+                'sky'
+              );
+              await sleep(250);
+              break;
+            }
+
+            case 'AUCTION_STARTED': {
+              soundEngine.playGavel();
+              await sleep(200);
+              break;
+            }
+
+            case 'AUCTION_BID_PLACED': {
+              soundEngine.playGavel();
+              await sleep(120);
+              break;
+            }
+
+            case 'AUCTION_WON': {
+              const tile = BOARD_TILES[ev.tileId];
+              soundEngine.playPropertyBuy();
+              showTempStamp(
+                'SOLD • LELANG!',
+                `${tile.name} dimenangkan ${getName(ev.playerId)}`,
+                'amber'
+              );
+              await sleep(360);
+              break;
+            }
+
+            case 'TRADE_COMPLETED': {
+              soundEngine.playTrade();
+              showTempStamp('TUKAR BERHASIL!', 'Kesepakatan properti disetujui', 'blue');
+              await sleep(340);
+              break;
+            }
+
+            case 'PLAYER_BANKRUPT': {
+              soundEngine.playBankrupt();
+              showTempStamp('BANGKRUT!', `${getName(ev.playerId)} keluar dari permainan`, 'red');
+              await sleep(650);
+              break;
+            }
+
+            case 'GAME_WON': {
+              soundEngine.playVictory();
+              break;
+            }
+
+            case 'BANNER': {
+              showTempBanner(ev.title, ev.subtitle, ev.tone);
+              await sleep(180);
+              break;
+            }
+          }
+        }
+      } finally {
+        if (!stale()) {
+          syncDisplayPositionsFromState(nextState);
+          setHighlightedTileId(null);
+          setIsAnimating(false);
+        }
+      }
+    },
+    [pushCashEffect, showTempBanner, showTempStamp, syncDisplayPositionsFromState]
+  );
+
+  // Commit state + trigger 3D animations (+ broadcast if online host)
+  const commitResult = useCallback(
+    (nextState: GameState, events: GameEvent[], broadcastIfHost = true) => {
+      const moveEvent = events.find((e) => e.type === 'PAWN_MOVED');
+      if (moveEvent && moveEvent.type === 'PAWN_MOVED' && gameStateRef.current) {
+        const preMap: Record<string, number> = {};
+        for (const p of gameStateRef.current.players) {
+          preMap[p.id] = p.position;
+        }
+        setDisplayPositions(preMap);
+      }
+
+      setGameState(nextState);
+
+      if (mode === 'local') {
+        if (nextState.phase === 'GAME_OVER') {
+          clearLocalGame();
+          setHasSavedGame(false);
+        } else {
+          saveLocalGame(nextState);
+          setHasSavedGame(true);
+        }
+      } else if (broadcastIfHost && isOnlineHost && p2pRef.current) {
+        p2pRef.current.broadcast({ type: 'GAME_SYNC', state: nextState, events });
+      }
+
+      void playEventsSequentially(nextState, events);
+    },
+    [isOnlineHost, mode, playEventsSequentially]
+  );
+
+  const dispatchAction = useCallback(
+    (action: GameAction) => {
+      const current = gameStateRef.current;
+      if (!current) return;
+
+      if (mode === 'online' && !isOnlineHost) {
+        p2pRef.current?.sendToHost({ type: 'ACTION_REQUEST', action });
+        return;
+      }
+
+      const result = applyGameAction(current, action);
+      if (result.error) {
+        showTempBanner('Aksi Tidak Valid', result.error, 'crimson');
+        return;
+      }
+      commitResult(result.state, result.events, true);
+    },
+    [commitResult, isOnlineHost, mode, showTempBanner]
+  );
+
+  const ensureP2P = useCallback(() => {
+    if (!p2pRef.current) {
+      p2pRef.current = new P2PManager();
+    }
+    p2pRef.current.setHandlers({
+      onStatus: (_status, detail) => {
+        if (detail) setOnlineStatus(detail);
+      },
+      onPeerDisconnected: (peerId) => {
+        const lobby = onlineLobbyRef.current;
+        const activeGame = gameStateRef.current;
+
+        if (p2pRef.current?.role === 'host') {
+          if (activeGame) {
+            const disconnectedPlayer = activeGame.players.find(
+              (p) => p.peerId === peerId && !p.bankrupt && !p.isBot
+            );
+            if (disconnectedPlayer) {
+              const res = applyGameAction(activeGame, {
+                type: 'CONVERT_TO_BOT',
+                playerId: disconnectedPlayer.id,
+              });
+              commitResult(res.state, res.events, true);
+              showTempBanner(
+                `${disconnectedPlayer.name} Terputus`,
+                'Diambil alih otomatis oleh Bot AI agar permainan tetap lanjut',
+                'gold'
+              );
+            }
+          } else if (lobby) {
+            const updated: OnlineLobbyState = {
+              ...lobby,
+              players: lobby.players.filter((p) => p.peerId !== peerId),
+            };
+            setOnlineLobby(updated);
+            p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+          }
+        } else {
+          setOnlineError('Koneksi ke Host terputus.');
+        }
+      },
+      onMessage: (msg: NetMessage, fromPeerId: string) => {
+        if (p2pRef.current?.role === 'host') {
+          if (msg.type === 'JOIN_REQUEST') {
+            const lobby = onlineLobbyRef.current;
+            if (!lobby || lobby.started || lobby.players.length >= 4) {
+              p2pRef.current.sendToPeer(fromPeerId, {
+                type: 'ERROR_NOTICE',
+                message: lobby?.started
+                  ? 'Permainan sudah dimulai.'
+                  : 'Room sudah penuh (maks 4 pemain).',
+              });
+              return;
+            }
+            const usedTokens = new Set(lobby.players.map((p) => p.tokenId));
+            const usedColors = new Set(lobby.players.map((p) => p.color));
+            const chosenToken = usedTokens.has(msg.player.tokenId)
+              ? TOKENS.find((t) => !usedTokens.has(t.id))?.id ?? msg.player.tokenId
+              : msg.player.tokenId;
+            const chosenColor = usedColors.has(msg.player.color)
+              ? PLAYER_COLORS.find((c) => !usedColors.has(c.hex))?.hex ?? msg.player.color
+              : msg.player.color;
+
+            const joinedPlayer: PlayerSetupConfig = {
+              ...msg.player,
+              peerId: fromPeerId,
+              tokenId: chosenToken,
+              color: chosenColor,
+            };
+            const updated: OnlineLobbyState = {
+              ...lobby,
+              players: [...lobby.players.filter((p) => p.peerId !== fromPeerId), joinedPlayer],
+            };
+            setOnlineLobby(updated);
+            p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+          } else if (msg.type === 'ACTION_REQUEST') {
+            const activeGame = gameStateRef.current;
+            if (!activeGame) return;
+            const senderPlayer = activeGame.players.find((p) => p.peerId === fromPeerId);
+            if (!senderPlayer) return;
+            const actionPlayerId =
+              msg.action.type === 'PROPOSE_TRADE'
+                ? msg.action.offer.fromPlayerId
+                : msg.action.playerId;
+            if (senderPlayer.id !== actionPlayerId) return;
+
+            const res = applyGameAction(activeGame, msg.action);
+            if (!res.error) {
+              commitResult(res.state, res.events, true);
+            } else {
+              p2pRef.current.sendToPeer(fromPeerId, {
+                type: 'ERROR_NOTICE',
+                message: res.error,
+              });
+            }
+          }
+        } else {
+          if (msg.type === 'LOBBY_SYNC') {
+            setOnlineLobby(msg.lobby);
+          } else if (msg.type === 'GAME_SYNC') {
+            setMode('online');
+            commitResult(msg.state, msg.events, false);
+          } else if (msg.type === 'ERROR_NOTICE') {
+            setOnlineError(msg.message);
+            showTempBanner('Info Room', msg.message, 'crimson');
+          }
+        }
+      },
+    });
+    return p2pRef.current;
+  }, [commitResult, showTempBanner]);
+
+  useEffect(() => {
+    return () => {
+      p2pRef.current?.destroy();
+    };
+  }, []);
+
+  // Bot AI automatic turn runner
+  useEffect(() => {
+    if (!gameState || gameState.phase === 'GAME_OVER' || isAnimating) return;
+    if (mode === 'online' && !isOnlineHost) return;
+
+    const botAction = getNextBotAction(gameState);
+    if (!botAction) return;
+
+    const baseDelay =
+      gameState.phase === 'CARD_MODAL'
+        ? 1550
+        : gameState.phase === 'AUCTION'
+          ? 700
+          : gameState.phase === 'BUY_OR_AUCTION'
+            ? 800
+            : 650;
+    const delay = fastMode ? Math.round(baseDelay * 0.5) : baseDelay;
+
+    const timer = window.setTimeout(() => {
+      dispatchAction(botAction);
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [dispatchAction, fastMode, gameState, isAnimating, isOnlineHost, mode]);
+
+  // Spacebar shortcut for Roll Dice / End Turn
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      const current = gameStateRef.current;
+      if (!current || isAnimating) return;
+      if (showPropertyManager || showTradeModal || showRulesModal || inspectedTileId !== null) return;
+      if (current.pendingTrade || current.pendingCard || current.auction || current.debt) return;
+
+      const active = current.players[current.currentPlayerIndex];
+      if (!active || active.isBot) return;
+      if (mode === 'online' && active.peerId !== myPeerId) return;
+
+      if (current.phase === 'WAITING_ROLL') {
+        e.preventDefault();
+        dispatchAction({ type: 'ROLL_DICE', playerId: active.id });
+      } else if (current.phase === 'TURN_END') {
+        e.preventDefault();
+        dispatchAction({ type: 'END_TURN', playerId: active.id });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    dispatchAction,
+    inspectedTileId,
+    isAnimating,
+    mode,
+    myPeerId,
+    showPropertyManager,
+    showRulesModal,
+    showTradeModal,
+  ]);
+
+  // Lobby Handlers
+  const handleStartLocal = (players: PlayerSetupConfig[], settings: GameSettings) => {
+    soundEngine.playUiClick();
+    setMode('local');
+    const initial = createInitialGameState(players, settings);
+    syncDisplayPositionsFromState(initial);
+    setGameState(initial);
+    saveLocalGame(initial);
+    setHasSavedGame(true);
+    setDiceRollKey(0);
+    setInspectedTileId(null);
+    setShowPropertyManager(false);
+    setShowTradeModal(false);
+  };
+
+  const handleResumeSaved = () => {
+    const saved = loadLocalGame();
+    if (!saved) return;
+    soundEngine.playUiClick();
+    setMode('local');
+    syncDisplayPositionsFromState(saved);
+    setGameState(saved);
+  };
+
+  const handleHostOnline = async (hostPlayer: PlayerSetupConfig, settings: GameSettings) => {
+    setOnlineError(null);
+    const code = generateRoomCode();
+    const mgr = ensureP2P();
+    try {
+      const peerId = await mgr.hostRoom(code);
+      setIsOnlineHost(true);
+      setMyPeerId(peerId);
+      setMode('online');
+      setOnlineLobby({
+        roomCode: code,
+        hostPeerId: peerId,
+        players: [{ ...hostPlayer, peerId }],
+        settings,
+        started: false,
+      });
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : 'Gagal membuat room.');
+    }
+  };
+
+  const handleJoinOnline = async (roomCode: string, guestPlayer: PlayerSetupConfig) => {
+    setOnlineError(null);
+    const mgr = ensureP2P();
+    try {
+      const peerId = await mgr.joinRoom(roomCode, guestPlayer);
+      setIsOnlineHost(false);
+      setMyPeerId(peerId);
+      setMode('online');
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : 'Gagal bergabung ke room.');
+    }
+  };
+
+  const handleAddOnlineBot = () => {
+    if (!onlineLobby || !isOnlineHost || onlineLobby.players.length >= 4) return;
+    const usedTokens = new Set(onlineLobby.players.map((p) => p.tokenId));
+    const usedColors = new Set(onlineLobby.players.map((p) => p.color));
+    const botIdx = onlineLobby.players.length + 1;
+    const bot: PlayerSetupConfig = {
+      id: `bot_${Date.now()}_${botIdx}`,
+      name: `Bot Nusantara ${botIdx}`,
+      tokenId: TOKENS.find((t) => !usedTokens.has(t.id))?.id ?? 'komodo',
+      color: PLAYER_COLORS.find((c) => !usedColors.has(c.hex))?.hex ?? PLAYER_COLORS[3].hex,
+      isBot: true,
+    };
+    const updated: OnlineLobbyState = {
+      ...onlineLobby,
+      players: [...onlineLobby.players, bot],
+    };
+    setOnlineLobby(updated);
+    p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+  };
+
+  const handleRemoveOnlinePlayer = (playerId: string) => {
+    if (!onlineLobby || !isOnlineHost) return;
+    const updated: OnlineLobbyState = {
+      ...onlineLobby,
+      players: onlineLobby.players.filter((p) => p.id !== playerId),
+    };
+    setOnlineLobby(updated);
+    p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+  };
+
+  const handleStartOnlineGame = () => {
+    if (!onlineLobby || !isOnlineHost || onlineLobby.players.length < 2) return;
+    const startedLobby: OnlineLobbyState = { ...onlineLobby, started: true };
+    setOnlineLobby(startedLobby);
+    const initial = createInitialGameState(onlineLobby.players, onlineLobby.settings);
+    syncDisplayPositionsFromState(initial);
+    setGameState(initial);
+    p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: startedLobby });
+    p2pRef.current?.broadcast({ type: 'GAME_SYNC', state: initial, events: [] });
+  };
+
+  const handleExitToLobby = () => {
+    animRunIdRef.current += 1;
+    setIsAnimating(false);
+    setGameState(null);
+    setShowPropertyManager(false);
+    setShowTradeModal(false);
+    setInspectedTileId(null);
+    if (mode === 'online') {
+      p2pRef.current?.destroy();
+      setOnlineLobby(null);
+      setIsOnlineHost(false);
+      setMode('local');
+    }
+    setHasSavedGame(Boolean(loadLocalGame()));
+  };
+
+  const handleToggleMute = () => {
+    const nextMuted = soundEngine.toggleMute();
+    setMuted(nextMuted);
+  };
+
+  // Active Game Computation
+  const currentPlayer = gameState ? gameState.players[gameState.currentPlayerIndex] : null;
+  const localPlayerIds = gameState
+    ? mode === 'local'
+      ? gameState.players.filter((p) => !p.isBot).map((p) => p.id)
+      : gameState.players.filter((p) => p.peerId === myPeerId && !p.isBot).map((p) => p.id)
+    : [];
+
+  const canControlCurrent = Boolean(
+    currentPlayer && !currentPlayer.isBot && localPlayerIds.includes(currentPlayer.id)
+  );
+  const canQuickRoll = Boolean(
+    gameState && currentPlayer && canControlCurrent && !isAnimating && gameState.phase === 'WAITING_ROLL'
+  );
+  const anyModalOpen = Boolean(
+    inspectedTileId !== null ||
+      showPropertyManager ||
+      showTradeModal ||
+      showRulesModal ||
+      (gameState &&
+        (gameState.pendingCard ||
+          gameState.auction ||
+          gameState.debt ||
+          gameState.pendingTrade ||
+          gameState.phase === 'BUY_OR_AUCTION' ||
+          gameState.phase === 'GAME_OVER'))
+  );
+
+  const showPurchaseModal = Boolean(
+    gameState && !isAnimating && gameState.phase === 'BUY_OR_AUCTION' && canControlCurrent
+  );
+  const showCardModal = Boolean(
+    gameState && !isAnimating && gameState.phase === 'CARD_MODAL' && gameState.pendingCard
+  );
+  const showAuctionModal = Boolean(
+    gameState && !isAnimating && gameState.phase === 'AUCTION' && gameState.auction
+  );
+  const showDebtModal = Boolean(
+    gameState &&
+      !isAnimating &&
+      gameState.phase === 'DEBT_RESOLUTION' &&
+      gameState.debt &&
+      !showPropertyManager
+  );
+  const showPendingTradeModal = Boolean(gameState && !isAnimating && gameState.pendingTrade);
+  const showVictoryModal = Boolean(gameState && !isAnimating && gameState.phase === 'GAME_OVER');
+
+  return (
+    <div className="fixed inset-0 w-full h-[100dvh] overflow-hidden bg-[#e5ddd0]">
+      {/* Persistent Full-Screen 3D WebGL Monopoly Nusantara World */}
+      <ThreeBoardCanvas
+        state={gameState}
+        displayPositions={displayPositions}
+        highlightedTileId={highlightedTileId}
+        diceRollKey={diceRollKey}
+        cameraMode={cameraMode}
+        isLobby={!gameState}
+        canQuickRoll={canQuickRoll}
+        fastMode={fastMode}
+        onSelectTile={(tileId) => {
+          if (gameState && !isAnimating) {
+            soundEngine.playTileSelect();
+            setInspectedTileId(tileId);
+          }
+        }}
+        onRollDice={() => {
+          if (canQuickRoll && currentPlayer) {
+            dispatchAction({ type: 'ROLL_DICE', playerId: currentPlayer.id });
+          }
+        }}
+        onHoverTile={(tileId, pos) => {
+          if (tileId !== null && pos) setHoveredTile({ tileId, x: pos.x, y: pos.y });
+          else setHoveredTile(null);
+        }}
+      />
+
+      {/* Lobby Floating Overlay (over live rotating 3D board!) */}
+      {!gameState && (
+        <LobbyScreen
+          hasSavedGame={hasSavedGame}
+          initialRoomCode={initialRoomCode}
+          onlineLobby={onlineLobby}
+          onlineStatus={onlineStatus}
+          onlineError={onlineError}
+          isOnlineHost={isOnlineHost}
+          myPeerId={myPeerId}
+          onStartLocal={handleStartLocal}
+          onResumeSaved={handleResumeSaved}
+          onHostOnline={handleHostOnline}
+          onJoinOnline={handleJoinOnline}
+          onAddOnlineBot={handleAddOnlineBot}
+          onRemoveOnlinePlayer={handleRemoveOnlinePlayer}
+          onStartOnlineGame={handleStartOnlineGame}
+          onLeaveOnline={handleExitToLobby}
+          onOpenRules={() => setShowRulesModal(true)}
+        />
+      )}
+
+      {/* Video-Game Floating HUD (zero sidebars!) */}
+      {gameState && (
+        <GameHUD
+          state={gameState}
+          displayPositions={displayPositions}
+          localPlayerIds={localPlayerIds}
+          canControlCurrent={canControlCurrent}
+          isAnimating={isAnimating}
+          muted={muted}
+          fastMode={fastMode}
+          cameraMode={cameraMode}
+          hoveredTile={anyModalOpen ? null : hoveredTile}
+          onlineRoomCode={mode === 'online' ? onlineLobby?.roomCode : undefined}
+          onChangeCameraMode={(m) => {
+            soundEngine.playUiClick();
+            setCameraMode(m);
+          }}
+          onToggleFastMode={() => {
+            soundEngine.playUiClick();
+            setFastMode((v) => !v);
+          }}
+          onDispatch={(action) => {
+            if (action.type === 'END_TURN') soundEngine.playUiClick();
+            dispatchAction(action);
+          }}
+          onInspectProperty={(tileId) => {
+            soundEngine.playTileSelect();
+            setInspectedTileId(tileId);
+          }}
+          onOpenPropertyManager={() => {
+            soundEngine.playUiClick();
+            setShowPropertyManager(true);
+          }}
+          onOpenTrade={() => {
+            soundEngine.playUiClick();
+            setShowTradeModal(true);
+          }}
+          onOpenRules={() => {
+            soundEngine.playUiClick();
+            setShowRulesModal(true);
+          }}
+          onToggleMute={handleToggleMute}
+          onExitToLobby={handleExitToLobby}
+        />
+      )}
+
+      {/* Per-Activity Visual Animations Overlay */}
+      <AnimationOverlay
+        cashEffects={cashEffects}
+        banner={banner}
+        stamp={stamp}
+        jailSlam={jailSlam}
+      />
+
+      {/* Interactive Modals */}
+      {gameState && currentPlayer && showPurchaseModal && (
+        <PropertyModal
+          state={gameState}
+          tileId={currentPlayer.position}
+          isPurchasePrompt
+          canControlCurrent={canControlCurrent}
+          onDispatch={dispatchAction}
+          onClose={() => {}}
+        />
+      )}
+
+      {gameState && !showPurchaseModal && inspectedTileId !== null && (
+        <PropertyModal
+          state={gameState}
+          tileId={inspectedTileId}
+          canControlCurrent={canControlCurrent}
+          onDispatch={dispatchAction}
+          onClose={() => setInspectedTileId(null)}
+        />
+      )}
+
+      {gameState && currentPlayer && showCardModal && gameState.pendingCard && (
+        <CardFlipModal
+          pendingCard={gameState.pendingCard}
+          player={
+            gameState.players.find((p) => p.id === gameState.pendingCard!.playerId) ?? currentPlayer
+          }
+          canResolve={
+            localPlayerIds.includes(gameState.pendingCard.playerId) &&
+            !gameState.players.find((p) => p.id === gameState.pendingCard!.playerId)?.isBot
+          }
+          onResolve={() =>
+            dispatchAction({ type: 'RESOLVE_CARD', playerId: gameState.pendingCard!.playerId })
+          }
+        />
+      )}
+
+      {gameState && showAuctionModal && (
+        <AuctionModal
+          state={gameState}
+          localPlayerIds={localPlayerIds}
+          onDispatch={dispatchAction}
+        />
+      )}
+
+      {gameState && showDebtModal && (
+        <DebtModal
+          state={gameState}
+          localPlayerIds={localPlayerIds}
+          onDispatch={dispatchAction}
+          onOpenLiquidate={() => setShowPropertyManager(true)}
+        />
+      )}
+
+      {gameState && currentPlayer && showPropertyManager && (
+        <PropertyManagerModal
+          state={gameState}
+          playerId={
+            gameState.phase === 'DEBT_RESOLUTION' && gameState.debt
+              ? gameState.debt.debtorId
+              : currentPlayer.id
+          }
+          debtMode={gameState.phase === 'DEBT_RESOLUTION'}
+          onDispatch={dispatchAction}
+          onClose={() => setShowPropertyManager(false)}
+        />
+      )}
+
+      {gameState && currentPlayer && (showTradeModal || showPendingTradeModal) && (
+        <TradeModal
+          state={gameState}
+          fromPlayerId={currentPlayer.id}
+          localPlayerIds={localPlayerIds}
+          onDispatch={dispatchAction}
+          onClose={() => setShowTradeModal(false)}
+        />
+      )}
+
+      {gameState && showVictoryModal && (
+        <VictoryModal state={gameState} onPlayAgain={handleExitToLobby} />
+      )}
+
+      {showRulesModal && <RulesModal onClose={() => setShowRulesModal(false)} />}
+    </div>
+  );
+}
