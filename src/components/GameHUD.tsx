@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
   Bot,
-  Building2,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -15,6 +14,7 @@ import {
   Hammer,
   History,
   KeyRound,
+  Layers,
   Lock,
   LogOut,
   MapPin,
@@ -59,7 +59,7 @@ interface GameHUDProps {
   onDispatch: (action: GameAction) => void;
   onInspectProperty: (tileId: number) => void;
   onOpenBuildHere: (tileId: number) => void;
-  onOpenPropertyManager: () => void;
+  onOpenPropertyManager: (playerId?: string) => void;
   onOpenTrade: () => void;
   onOpenRules: () => void;
   onToggleMute: () => void;
@@ -407,6 +407,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <div className="text-[#847A6E] italic text-[10.5px]">Belum memiliki properti</div>
                 );
               })()}
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = expandedPlayer.id;
+                  setExpandedPlayerId(null);
+                  onOpenPropertyManager(targetId);
+                }}
+                className="w-full py-1.5 px-3 rounded-lg bg-[#2C241D] text-[#FAF7F1] text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-95 transition-opacity"
+              >
+                <Layers className="w-3 h-3 text-[#D4BC8E]" />
+                Lihat Kartu Aset ({getPlayerProperties(state, expandedPlayer.id).length})
+              </button>
             </motion.div>
           )}
         </AnimatePresence>
@@ -585,6 +597,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                           Bebas Penjara ×{player.jailFreeCards.length}
                         </div>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenPropertyManager(player.id)}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-[#2C241D] text-[#FAF7F1] text-[10.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-95 transition-opacity"
+                      >
+                        <Layers className="w-3 h-3 text-[#D4BC8E]" />
+                        Lihat Kartu Aset ({ownedTileIds.length})
+                      </button>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -881,17 +902,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         )}
 
         <div className="pointer-events-auto atelier-pill p-1.5 rounded-2xl flex items-center justify-center gap-1.5 sm:gap-2 max-w-full">
-          {/* Properti Button */}
+          {/* Kartu Aset / Properti Button — always accessible to view cards */}
           <button
             type="button"
-            disabled={!canManageOrTrade || ownedCount === 0}
-            onClick={onOpenPropertyManager}
-            aria-label={`Kelola Properti (${ownedCount})`}
-            title={`Properti (${ownedCount})`}
+            disabled={isAnimating}
+            onClick={() => onOpenPropertyManager(current.id)}
+            aria-label={`Kartu Aset (${ownedCount})`}
+            title={`Lihat Kartu Aset (${ownedCount})`}
             className="atelier-btn px-3 sm:px-4 py-2.5 sm:py-3 rounded-xl bg-[#FAF7F1] disabled:opacity-40 text-[#1D1A16] font-semibold text-xs sm:text-[13px] flex items-center gap-1.5 shrink-0 cursor-pointer"
           >
-            <Building2 className="w-4 h-4 text-[#2B5E46] shrink-0" strokeWidth={1.75} />
-            <span className="hidden sm:inline">Properti ({ownedCount})</span>
+            <Layers className="w-4 h-4 text-[#2B5E46] shrink-0" strokeWidth={1.75} />
+            <span className="hidden sm:inline">Kartu Aset ({ownedCount})</span>
             <span className="sm:hidden font-mono-num">{ownedCount}</span>
           </button>
 

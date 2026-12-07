@@ -104,7 +104,7 @@ export default function App() {
   // UI Modals & Audio
   const [inspectedTileId, setInspectedTileId] = useState<number | null>(null);
   const [buildPopoutTileId, setBuildPopoutTileId] = useState<number | null>(null);
-  const [showPropertyManager, setShowPropertyManager] = useState(false);
+  const [assetPortfolioPlayerId, setAssetPortfolioPlayerId] = useState<string | null>(null);
   const [showTradeModal, setShowTradeModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
@@ -742,7 +742,7 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
       const current = gameStateRef.current;
       if (!current || isAnimating) return;
-      if (showPropertyManager || showTradeModal || showRulesModal || inspectedTileId !== null || buildPopoutTileId !== null) return;
+      if (assetPortfolioPlayerId !== null || showTradeModal || showRulesModal || inspectedTileId !== null || buildPopoutTileId !== null) return;
       if (current.pendingTrade || current.pendingCard || current.auction || current.debt) return;
 
       const active = current.players[current.currentPlayerIndex];
@@ -766,7 +766,7 @@ export default function App() {
     isAnimating,
     mode,
     myPeerId,
-    showPropertyManager,
+    assetPortfolioPlayerId,
     showRulesModal,
     showTradeModal,
   ]);
@@ -783,7 +783,7 @@ export default function App() {
     setDiceRollKey(0);
     setInspectedTileId(null);
     setBuildPopoutTileId(null);
-    setShowPropertyManager(false);
+    setAssetPortfolioPlayerId(null);
     setShowTradeModal(false);
   };
 
@@ -875,7 +875,7 @@ export default function App() {
     animRunIdRef.current += 1;
     setIsAnimating(false);
     setGameState(null);
-    setShowPropertyManager(false);
+    setAssetPortfolioPlayerId(null);
     setShowTradeModal(false);
     setInspectedTileId(null);
     if (mode === 'online') {
@@ -909,7 +909,7 @@ export default function App() {
   const anyModalOpen = Boolean(
     inspectedTileId !== null ||
       buildPopoutTileId !== null ||
-      showPropertyManager ||
+      assetPortfolioPlayerId !== null ||
       showTradeModal ||
       showRulesModal ||
       (gameState &&
@@ -935,7 +935,7 @@ export default function App() {
       !isAnimating &&
       gameState.phase === 'DEBT_RESOLUTION' &&
       gameState.debt &&
-      !showPropertyManager
+      assetPortfolioPlayerId === null
   );
   const showPendingTradeModal = Boolean(gameState && !isAnimating && gameState.pendingTrade);
   const showVictoryModal = Boolean(gameState && !isAnimating && gameState.phase === 'GAME_OVER');
@@ -1029,9 +1029,9 @@ export default function App() {
             soundEngine.playTileSelect();
             setBuildPopoutTileId(tileId);
           }}
-          onOpenPropertyManager={() => {
+          onOpenPropertyManager={(targetPlayerId) => {
             soundEngine.playUiClick();
-            setShowPropertyManager(true);
+            setAssetPortfolioPlayerId(targetPlayerId ?? currentPlayer?.id ?? null);
           }}
           onOpenTrade={() => {
             soundEngine.playUiClick();
@@ -1129,21 +1129,31 @@ export default function App() {
           state={gameState}
           localPlayerIds={localPlayerIds}
           onDispatch={dispatchAction}
-          onOpenLiquidate={() => setShowPropertyManager(true)}
+          onOpenLiquidate={() =>
+            setAssetPortfolioPlayerId(gameState.debt?.debtorId ?? currentPlayer?.id ?? null)
+          }
         />
       )}
 
-      {gameState && currentPlayer && showPropertyManager && (
+      {gameState && currentPlayer && assetPortfolioPlayerId !== null && (
         <PropertyManagerModal
           state={gameState}
           playerId={
             gameState.phase === 'DEBT_RESOLUTION' && gameState.debt
               ? gameState.debt.debtorId
-              : currentPlayer.id
+              : assetPortfolioPlayerId
+          }
+          controllablePlayerId={
+            canControlCurrent &&
+            !isAnimating &&
+            !currentPlayer.isBot &&
+            (gameState.phase === 'WAITING_ROLL' || gameState.phase === 'TURN_END')
+              ? currentPlayer.id
+              : null
           }
           debtMode={gameState.phase === 'DEBT_RESOLUTION'}
           onDispatch={dispatchAction}
-          onClose={() => setShowPropertyManager(false)}
+          onClose={() => setAssetPortfolioPlayerId(null)}
         />
       )}
 
