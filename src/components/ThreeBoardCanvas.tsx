@@ -297,11 +297,11 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     sunLight.shadow.mapSize.width = shadowSize;
     sunLight.shadow.mapSize.height = shadowSize;
     sunLight.shadow.camera.near = 4;
-    sunLight.shadow.camera.far = 52;
-    sunLight.shadow.camera.left = -14.5;
-    sunLight.shadow.camera.right = 14.5;
-    sunLight.shadow.camera.top = 14.5;
-    sunLight.shadow.camera.bottom = -14.5;
+    sunLight.shadow.camera.far = 56;
+    sunLight.shadow.camera.left = -16;
+    sunLight.shadow.camera.right = 16;
+    sunLight.shadow.camera.top = 16;
+    sunLight.shadow.camera.bottom = -16;
     sunLight.shadow.bias = -0.00045;
     scene.add(sunLight);
 
@@ -547,11 +547,11 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       ]);
     }
 
-    const billGeom = new THREE.BoxGeometry(1.18, 0.028, 0.62);
-    const trayBaseGeom = new THREE.BoxGeometry(2.96, 0.075, 2.46);
-    const trayRimGeom = new THREE.BoxGeometry(3.04, 0.055, 2.54);
-    const labelPlaqueGeom = new THREE.BoxGeometry(2.74, 0.024, 0.44);
-    const strapGeom = new THREE.BoxGeometry(0.18, 1, 0.645);
+    const billGeom = new THREE.BoxGeometry(1.62, 0.036, 0.86);
+    const trayBaseGeom = new THREE.BoxGeometry(3.86, 0.085, 3.06);
+    const trayRimGeom = new THREE.BoxGeometry(3.96, 0.065, 3.16);
+    const labelPlaqueGeom = new THREE.BoxGeometry(3.62, 0.028, 0.56);
+    const strapGeom = new THREE.BoxGeometry(0.14, 1, 0.89);
 
     const trayLeatherMat = new THREE.MeshStandardMaterial({
       color: 0x261b15,
@@ -581,13 +581,16 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       totalPlayers: number
     ): { x: number; z: number; rotY: number } => {
       const isLeft = idx % 2 === 0;
-      const x = isLeft ? -9.45 : 9.45;
-      const rotY = isLeft ? 0.08 : -0.08;
+      const rotY = isLeft ? 0.07 : -0.07;
       if (totalPlayers <= 2) {
-        return { x, z: 2.3, rotY };
+        return { x: isLeft ? -9.8 : 9.8, z: 2.55, rotY };
       }
       const isNearRow = idx < 2;
-      return { x, z: isNearRow ? 4.35 : 0.75, rotY };
+      return {
+        x: isLeft ? (isNearRow ? -9.75 : -10.0) : isNearRow ? 9.75 : 10.0,
+        z: isNearRow ? 4.42 : 0.65,
+        rotY,
+      };
     };
 
     const computeDenomCounts = (cash: number): Record<BanknoteDenom, number> => {
@@ -622,10 +625,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     };
 
     const BAY_OFFSETS: Array<{ denom: BanknoteDenom; x: number; z: number }> = [
-      { denom: 5_000_000, x: -0.68, z: -0.16 },
-      { denom: 1_000_000, x: 0.68, z: -0.16 },
-      { denom: 500_000, x: -0.68, z: 0.66 },
-      { denom: 100_000, x: 0.68, z: 0.66 },
+      { denom: 5_000_000, x: -0.92, z: -0.16 },
+      { denom: 1_000_000, x: 0.92, z: -0.16 },
+      { denom: 500_000, x: -0.92, z: 0.86 },
+      { denom: 100_000, x: 0.92, z: 0.86 },
     ];
 
     const syncCashTrays = (st: GameState | null) => {
@@ -686,11 +689,11 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             rimMat,
             rimMat,
           ]);
-          labelMesh.position.set(0, 0.092, -0.94);
+          labelMesh.position.set(0, 0.104, -1.16);
           labelMesh.receiveShadow = true;
 
           const billsGroup = new THREE.Group();
-          billsGroup.position.y = 0.084;
+          billsGroup.position.y = 0.092;
 
           root.add(rimMesh, baseMesh, labelMesh, billsGroup);
           cashTraysGroup.add(root);
@@ -742,17 +745,18 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
                 const jx = Math.sin(seed * 1.7) * 0.016;
                 const jz = Math.cos(seed * 2.3) * 0.014;
                 const jRot = Math.sin(seed * 3.1) * 0.032;
-                bill.position.set(bay.x + jx, 0.014 + b * 0.029, bay.z + jz);
+                bill.position.set(bay.x + jx, 0.018 + b * 0.037, bay.z + jz);
                 bill.rotation.y = jRot;
                 bill.castShadow = true;
                 bill.receiveShadow = true;
                 entry.billsGroup.add(bill);
               }
               if (count >= 3) {
-                const stackH = count * 0.029 + 0.008;
+                const stackH = count * 0.037 + 0.008;
+                // Sleek side brass money-clip so the GIANT center nominal stays 100% unobstructed!
                 const strap = new THREE.Mesh(strapGeom, strapBrassMat);
                 strap.scale.y = stackH;
-                strap.position.set(bay.x, stackH / 2, bay.z);
+                strap.position.set(bay.x - 0.54, stackH / 2, bay.z);
                 strap.castShadow = true;
                 entry.billsGroup.add(strap);
               }
@@ -1109,7 +1113,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
               ease * Math.PI * 1.4 + i * 0.3,
               Math.cos(t * Math.PI * 2) * 0.22
             );
-            const sc = 0.85 + Math.sin(t * Math.PI) * 0.22;
+            const sc = 1.05 + Math.sin(t * Math.PI) * 0.24;
             mesh.scale.setScalar(sc);
           },
           cleanup: () => {
