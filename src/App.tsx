@@ -255,9 +255,7 @@ export default function App() {
                 newRent,
                 colorHex,
               });
-              if (ev.newLevel >= 5) {
-                setBuildPopoutTileId((prev) => (prev === ev.tileId ? null : prev));
-              }
+              setBuildPopoutTileId((prev) => (prev === ev.tileId ? null : prev));
               await sleep(fastModeRef.current ? 320 : 540);
               break;
             }

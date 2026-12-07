@@ -146,6 +146,9 @@ export function createInitialGameState(
     lastDice: null,
     doublesCount: 0,
     pendingExtraTurn: false,
+    hasBuiltThisTurn: false,
+    buildableTileIdThisTurn: null,
+    purchasedTilesThisTurn: [],
     specialRentMultiplier: null,
     chanceDeck: shuffleArray(CHANCE_CARDS.map((c) => c.id)),
     communityDeck: shuffleArray(COMMUNITY_CARDS.map((c) => c.id)),
@@ -426,8 +429,11 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
 
       if (existing.ownerId === player.id) {
         pushLog(state, `${player.name} singgah di properti miliknya sendiri (${tile.name}).`, 'info');
-        if (tile.kind === 'property' && !existing.mortgaged && existing.houses < 5) {
-          events.push({ type: 'OWN_PROPERTY_LANDED', playerId: player.id, tileId: tile.id });
+        if (tile.kind === 'property') {
+          state.buildableTileIdThisTurn = tile.id;
+          if (!existing.mortgaged && existing.houses < 5 && !state.hasBuiltThisTurn) {
+            events.push({ type: 'OWN_PROPERTY_LANDED', playerId: player.id, tileId: tile.id });
+          }
         }
         finishLandingStep(state, events);
         return;
@@ -498,6 +504,9 @@ function advanceToNextPlayer(state: GameState) {
   state.turnNumber += 1;
   state.doublesCount = 0;
   state.pendingExtraTurn = false;
+  state.hasBuiltThisTurn = false;
+  state.buildableTileIdThisTurn = null;
+  state.purchasedTilesThisTurn = [];
   state.specialRentMultiplier = null;
   state.pendingTrade = null;
   state.phase = 'WAITING_ROLL';
@@ -531,6 +540,9 @@ function settleAuctionIfDone(state: GameState, events: GameEvent[]) {
       houses: 0,
       mortgaged: false,
     };
+    if (winner.id === getCurrentPlayer(state).id && !state.purchasedTilesThisTurn.includes(tile.id)) {
+      state.purchasedTilesThisTurn.push(tile.id);
+    }
     state.auction = null;
 
     events.push({
@@ -587,6 +599,7 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
 
       state.lastDice = [d1, d2];
       state.pendingTrade = null;
+      state.buildableTileIdThisTurn = null;
       current.stats.turnsPlayed += 1;
       if (isDouble) current.stats.doublesRolled += 1;
 
@@ -782,6 +795,9 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
         houses: 0,
         mortgaged: false,
       };
+      if (!state.purchasedTilesThisTurn.includes(tile.id)) {
+        state.purchasedTilesThisTurn.push(tile.id);
+      }
 
       events.push({
         type: 'CASH_CHANGE',
@@ -1129,6 +1145,8 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       current.cash -= cost;
       prop.houses += 1;
       current.stats.housesBuilt += 1;
+      state.hasBuiltThisTurn = true;
+      state.buildableTileIdThisTurn = null;
 
       events.push({
         type: 'CASH_CHANGE',
@@ -1205,6 +1223,9 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       const refund = getSellPropertyValue(tile);
 
       delete state.properties[action.tileId];
+      if (state.buildableTileIdThisTurn === action.tileId) {
+        state.buildableTileIdThisTurn = null;
+      }
       player.cash += refund;
 
       events.push({

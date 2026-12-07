@@ -118,6 +118,21 @@ export function canBuildHouse(
   if (player.position !== tileId) {
     return { allowed: false, reason: 'Pion harus berdiri di kota ini untuk membangun.' };
   }
+  if (state.hasBuiltThisTurn) {
+    return { allowed: false, reason: 'Maksimal membangun 1 kali dalam satu giliran.' };
+  }
+  if (state.purchasedTilesThisTurn.includes(tileId)) {
+    return {
+      allowed: false,
+      reason: 'Properti yang baru dibeli baru bisa dibangun pada giliran berikutnya.',
+    };
+  }
+  if (state.buildableTileIdThisTurn !== tileId) {
+    return {
+      allowed: false,
+      reason: 'Singgah kembali di kota ini setelah melempar dadu untuk membangun.',
+    };
+  }
   if (prop.mortgaged) {
     return { allowed: false, reason: 'Properti sedang dihipotek.' };
   }

@@ -76,10 +76,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
             <p className="mt-1">
               Kamu bebas membangun di properti milikmu sendiri{' '}
               <strong className="text-[#1D1A16]">tanpa syarat monopoli maupun aturan merata</strong>
-              — cukup <strong className="text-[#1D1A16]">berdiri di petak kota tersebut</strong>.
+              — cukup <strong className="text-[#1D1A16]">singgah kembali di petak kotanya</strong>{' '}
+              (properti yang baru dibeli belum bisa langsung dibangun di giliran yang sama).
               Pembangunan dilakukan berurutan dari <strong className="text-[#1D1A16]">1–4 Rumah Joglo</strong>{' '}
-              hingga <strong className="text-[#1D1A16]">Grand Hotel</strong>. Saat singgah di kotamu
-              sendiri, pop-out pembangunan beserta simulasi sewa baru akan otomatis muncul.
+              hingga <strong className="text-[#1D1A16]">Grand Hotel</strong>, dengan batas{' '}
+              <strong className="text-[#1D1A16]">maksimal 1 kali bangun per giliran</strong>. Saat
+              singgah kembali di kotamu sendiri, pop-out pembangunan beserta simulasi sewa baru akan
+              otomatis muncul.
             </p>
           </section>
           <section className="p-4 rounded-xl atelier-inset">

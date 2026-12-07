@@ -182,6 +182,9 @@ export const BuildPopoutModal: React.FC<BuildPopoutModalProps> = ({
                 {cashAfter >= 0 ? `Sisa ${formatRupiah(cashAfter)}` : 'Dana tidak cukup'}
               </span>
             </div>
+            <div className="text-[10px] text-[#847A6E] text-center pt-1">
+              Maksimal 1 bangunan per giliran saat singgah kembali di kotamu
+            </div>
           </div>
 
           {!check.allowed && check.reason && (

@@ -181,6 +181,12 @@ export interface GameState {
   lastDice: [number, number] | null;
   doublesCount: number;
   pendingExtraTurn: boolean;
+  /** Whether the active player has already built a house/hotel during this turn (max 1 per turn). */
+  hasBuiltThisTurn: boolean;
+  /** Own property tile landed on during this turn that is eligible for building. */
+  buildableTileIdThisTurn: number | null;
+  /** Property tiles newly acquired during this turn (cannot be built on immediately). */
+  purchasedTilesThisTurn: number[];
   specialRentMultiplier: number | null; // e.g., 2x station or 10x utility from Chance card
   chanceDeck: string[];
   communityDeck: string[];
