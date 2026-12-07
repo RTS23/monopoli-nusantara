@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowDownLeft,
@@ -6,11 +6,19 @@ import {
   ArrowUpRight,
   Banknote,
   Building2,
+  Check,
   Crown,
+  Droplets,
   Home,
   Lock,
+  MapPin,
+  Train,
+  Zap,
 } from 'lucide-react';
+import { TokenId } from '../engine/types';
 import { formatRupiah } from '../utils/format';
+import { CityPostcard } from './CityPostcard';
+import { TokenIcon } from './Icons';
 
 export interface FloatingCashItem {
   id: string;
@@ -61,14 +69,33 @@ export interface SellShowcaseEffect {
   remainingLevel?: number;
 }
 
+export interface PropertyBuyShowcaseEffect {
+  id: string;
+  tileId: number;
+  tileName: string;
+  tileKind: 'property' | 'station' | 'utility';
+  province?: string;
+  headerHex: string;
+  headerTextHex: string;
+  price: number;
+  playerId: string;
+  playerName: string;
+  playerColor: string;
+  tokenId: TokenId;
+  source: 'buy' | 'auction';
+}
+
 interface AnimationOverlayProps {
   cashEffects: FloatingCashItem[];
   banner: BannerNotice | null;
   stamp: StampEffect | null;
   jailSlam: { id: string; playerName: string; reason: string } | null;
+  propertyBuyShowcase: PropertyBuyShowcaseEffect | null;
   buildShowcase: BuildShowcaseEffect | null;
   tradeShowcase: TradeShowcaseEffect | null;
   sellShowcase: SellShowcaseEffect | null;
+  fastMode?: boolean;
+  onPropertyDeedArrived?: (playerId: string) => void;
 }
 
 const TONE_ACCENT: Record<BannerNotice['tone'], string> = {
@@ -85,17 +112,223 @@ const STAMP_ACCENT: Record<StampEffect['color'], string> = {
   blue: 'text-[#23395D] border-[#23395D]/40',
 };
 
+const PropertyAcquisitionCard: React.FC<{
+  effect: PropertyBuyShowcaseEffect;
+  fastMode?: boolean;
+  onArrived?: (playerId: string) => void;
+}> = ({ effect, fastMode = false, onArrived }) => {
+  const [stage, setStage] = useState<'present' | 'stamped' | 'fly'>('present');
+  const [target, setTarget] = useState<{ x: number; y: number }>({ x: -320, y: -260 });
+
+  useLayoutEffect(() => {
+    const computeTarget = () => {
+      const nodes = document.querySelectorAll<HTMLElement>(
+        `[data-player-card="${effect.playerId}"]`
+      );
+      for (const el of Array.from(nodes)) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          setTarget({
+            x: rect.left + rect.width / 2 - window.innerWidth / 2,
+            y: rect.top + rect.height / 2 - window.innerHeight / 2,
+          });
+          return;
+        }
+      }
+      setTarget({
+        x: -Math.min(window.innerWidth * 0.34, 340),
+        y: -window.innerHeight * 0.36,
+      });
+    };
+    computeTarget();
+  }, [effect.id, effect.playerId]);
+
+  useEffect(() => {
+    setStage('present');
+    const stampDelay = fastMode ? 170 : 280;
+    const flyDelay = fastMode ? 680 : 1080;
+    const arriveDelay = fastMode ? 930 : 1420;
+
+    const t1 = window.setTimeout(() => setStage('stamped'), stampDelay);
+    const t2 = window.setTimeout(() => setStage('fly'), flyDelay);
+    const t3 = window.setTimeout(() => onArrived?.(effect.playerId), arriveDelay);
+
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+    };
+  }, [effect.id, effect.playerId, fastMode, onArrived]);
+
+  const isFly = stage === 'fly';
+  const isStamped = stage === 'stamped' || isFly;
+  const flyDuration = fastMode ? 0.38 : 0.56;
+
+  return (
+    <motion.div
+      key={effect.id}
+      initial={{ opacity: 0, x: 0, y: 28, scale: 0.86, rotate: 0 }}
+      animate={
+        isFly
+          ? {
+              opacity: [1, 0.96, 0],
+              x: target.x,
+              y: target.y,
+              scale: 0.22,
+              rotate: -7,
+            }
+          : stage === 'stamped'
+            ? {
+                opacity: 1,
+                x: 0,
+                y: 0,
+                scale: [1, 0.975, 1.01, 1],
+                rotate: 0,
+              }
+            : {
+                opacity: 1,
+                x: 0,
+                y: 0,
+                scale: 1,
+                rotate: 0,
+              }
+      }
+      exit={{ opacity: 0, scale: 0.18 }}
+      transition={
+        isFly
+          ? { duration: flyDuration, ease: [0.42, 0, 0.2, 1] }
+          : { duration: 0.32, ease: [0.22, 1, 0.36, 1] }
+      }
+      className="fixed inset-0 flex items-center justify-center px-4 z-50"
+    >
+      <div className="relative w-[262px] sm:w-[278px] rounded-2xl atelier-card overflow-hidden border border-[#C5A467]/75 shadow-[0_24px_60px_-14px_rgba(29,24,18,0.42)]">
+        {/* Owner's signature spine illuminates once stamped */}
+        <motion.span
+          initial={{ scaleY: 0 }}
+          animate={{ scaleY: isStamped ? 1 : 0 }}
+          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+          className="absolute left-0 top-0 bottom-0 w-1.5 z-20 origin-top"
+          style={{ backgroundColor: effect.playerColor }}
+        />
+
+        {/* Subtle Satin-Brass Sheen Sweep on Endorsement */}
+        {isStamped && (
+          <motion.div
+            initial={{ x: '-130%', opacity: 0.65 }}
+            animate={{ x: '160%', opacity: 0 }}
+            transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute inset-y-0 w-24 z-30 -skew-x-12 bg-gradient-to-r from-transparent via-[#F6E6C2]/55 to-transparent"
+          />
+        )}
+
+        {/* Archival Deed Header */}
+        <div
+          className="px-4 py-3 text-center border-b-2 border-[#C5A467]"
+          style={{ backgroundColor: effect.headerHex, color: effect.headerTextHex }}
+        >
+          <div className="text-[9px] font-semibold uppercase tracking-[0.24em] opacity-90">
+            {effect.source === 'auction' ? 'Dimenangkan Lelang' : 'Sertifikat Properti'}
+          </div>
+          <div className="font-display font-semibold text-2xl leading-tight mt-0.5 truncate">
+            {effect.tileName}
+          </div>
+          {effect.province && (
+            <div className="inline-flex items-center gap-1 text-[10px] font-medium opacity-85 mt-0.5">
+              <MapPin className="w-2.5 h-2.5" />
+              {effect.province}
+            </div>
+          )}
+        </div>
+
+        {/* Archival Artwork / Utility Crest + Price */}
+        <div className="p-3.5 bg-[#FAF7F1] space-y-2.5">
+          {effect.tileKind === 'property' ? (
+            <CityPostcard tileId={effect.tileId} className="max-h-[118px] object-cover" />
+          ) : (
+            <div className="h-[88px] rounded-xl atelier-inset flex flex-col items-center justify-center gap-1.5 text-[#5C5349]">
+              <div className="w-10 h-10 rounded-xl bg-[#EFE7D4] border border-[#C5A467]/60 text-[#8C6D3F] flex items-center justify-center">
+                {effect.tileKind === 'station' ? (
+                  <Train className="w-5 h-5" strokeWidth={1.7} />
+                ) : effect.tileId === 12 ? (
+                  <Zap className="w-5 h-5" strokeWidth={1.7} />
+                ) : (
+                  <Droplets className="w-5 h-5" strokeWidth={1.7} />
+                )}
+              </div>
+              <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#8C6D3F]">
+                {effect.tileKind === 'station' ? 'Jaringan Transportasi' : 'Utilitas Nusantara'}
+              </span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between text-[11px] px-1">
+            <span className="text-[#6E655B]">Nilai Akta</span>
+            <span className="font-mono-num font-semibold text-[#1D1A16]">
+              {formatRupiah(effect.price)}
+            </span>
+          </div>
+
+          {/* Ownership Endorsement Seal Ribbon — stamps onto card */}
+          <div className="min-h-[46px] flex items-center justify-center">
+            <motion.div
+              initial={{ opacity: 0, scale: 1.45, rotate: -4 }}
+              animate={
+                isStamped
+                  ? { opacity: 1, scale: 1, rotate: 0 }
+                  : { opacity: 0, scale: 1.45, rotate: -4 }
+              }
+              transition={{ type: 'spring', stiffness: 380, damping: 22 }}
+              className="w-full px-3 py-2 rounded-xl flex items-center gap-2.5 text-[#FAF7F1] border border-[#E6C98B]/70 shadow-md"
+              style={{ backgroundColor: effect.playerColor }}
+            >
+              <div className="w-7 h-7 rounded-lg bg-[#FAF7F1]/18 border border-[#FAF7F1]/30 flex items-center justify-center shrink-0">
+                <TokenIcon tokenId={effect.tokenId} className="w-4 h-4 text-[#FAF7F1]" />
+              </div>
+              <div className="flex-1 min-w-0 text-left">
+                <div className="text-[8.5px] uppercase tracking-[0.2em] text-[#F6E6C2] font-semibold leading-none">
+                  Hak Milik Sah
+                </div>
+                <div className="font-display font-semibold text-base leading-tight truncate mt-0.5">
+                  Milik {effect.playerName}
+                </div>
+              </div>
+              <div className="w-6 h-6 rounded-full bg-[#E6C98B] text-[#1D1A16] flex items-center justify-center shrink-0 shadow-xs">
+                <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+};
+
 export const AnimationOverlay: React.FC<AnimationOverlayProps> = ({
   cashEffects,
   banner,
   stamp,
   jailSlam,
+  propertyBuyShowcase,
   buildShowcase,
   tradeShowcase,
   sellShowcase,
+  fastMode = false,
+  onPropertyDeedArrived,
 }) => {
   return (
     <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
+      {/* Archival Property Acquisition Deed Stamp & Fly-to-Owner */}
+      <AnimatePresence>
+        {propertyBuyShowcase && (
+          <PropertyAcquisitionCard
+            key={propertyBuyShowcase.id}
+            effect={propertyBuyShowcase}
+            fastMode={fastMode}
+            onArrived={onPropertyDeedArrived}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Top Center Editorial Banner */}
       <AnimatePresence>
         {banner && (

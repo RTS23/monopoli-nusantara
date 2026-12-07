@@ -52,6 +52,7 @@ interface GameHUDProps {
   fastMode: boolean;
   cameraMode: CameraMode;
   hoveredTile: { tileId: number; x: number; y: number } | null;
+  recentDeedOwnerId?: string | null;
   onlineRoomCode?: string;
   onChangeCameraMode: (mode: CameraMode) => void;
   onToggleFastMode: () => void;
@@ -75,6 +76,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   fastMode,
   cameraMode,
   hoveredTile,
+  recentDeedOwnerId = null,
   onlineRoomCode,
   onChangeCameraMode,
   onToggleFastMode,
@@ -255,20 +257,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             const isCurrent = player.id === current.id && !player.bankrupt;
             const ownedCountForPlayer = getPlayerProperties(state, player.id).length;
             const isExpanded = expandedPlayerId === player.id;
+            const justReceivedDeed = recentDeedOwnerId === player.id;
 
             return (
               <button
                 key={player.id}
                 type="button"
+                data-player-card={player.id}
                 onClick={() =>
                   !player.bankrupt && setExpandedPlayerId(isExpanded ? null : player.id)
                 }
                 className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-left transition-all cursor-pointer overflow-hidden ${
                   player.bankrupt
                     ? 'bg-[#EAE4DA]/80 border border-[#1D1A16]/12 opacity-55 grayscale'
-                    : isCurrent
-                      ? 'bg-[#FAF7F1] border border-[#B08D57] shadow-[0_6px_18px_-6px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/40'
-                      : 'atelier-pill'
+                    : justReceivedDeed
+                      ? 'bg-[#FAF7F1] border border-[#C5A467] ring-2 ring-[#C5A467]/85 shadow-[0_0_24px_-4px_rgba(197,164,103,0.75)] scale-[1.02]'
+                      : isCurrent
+                        ? 'bg-[#FAF7F1] border border-[#B08D57] shadow-[0_6px_18px_-6px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/40'
+                        : 'atelier-pill'
                 }`}
               >
                 {/* Thin vertical silk ribbon marker */}
@@ -306,8 +312,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <span className="font-mono-num font-semibold text-[10.5px] text-[#1F3A2E] whitespace-nowrap">
                       {formatRupiahShort(player.cash)}
                     </span>
-                    <span className="text-[9.5px] font-medium text-[#6E655B] whitespace-nowrap">
+                    <span className="inline-flex items-center gap-1 text-[9.5px] font-medium text-[#6E655B] whitespace-nowrap">
                       {ownedCountForPlayer} kota
+                      {justReceivedDeed && (
+                        <span
+                          className="px-1 py-px rounded text-[8.5px] font-bold text-[#FAF7F1] animate-bounce"
+                          style={{ backgroundColor: player.color }}
+                        >
+                          +1
+                        </span>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -416,17 +430,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             const shownPos = displayPositions[player.id] ?? player.position;
             const tileName = BOARD_TILES[shownPos]?.shortName ?? 'MULAI';
             const isExpanded = expandedPlayerId === player.id;
+            const justReceivedDeed = recentDeedOwnerId === player.id;
 
             return (
               <motion.div
                 key={player.id}
                 layout
+                data-player-card={player.id}
+                animate={justReceivedDeed ? { scale: [1, 1.045, 1] } : { scale: 1 }}
+                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
                 className={`relative rounded-xl overflow-hidden transition-all ${
                   player.bankrupt
                     ? 'bg-[#EAE4DA]/80 border border-[#1D1A16]/10 opacity-55 grayscale'
-                    : isCurrent
-                      ? 'bg-[#FAF7F1]/96 backdrop-blur-md border border-[#B08D57] shadow-[0_10px_28px_-8px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/35'
-                      : 'atelier-pill'
+                    : justReceivedDeed
+                      ? 'bg-[#FAF7F1] border border-[#C5A467] ring-2 ring-[#C5A467]/85 shadow-[0_0_28px_-4px_rgba(197,164,103,0.8)]'
+                      : isCurrent
+                        ? 'bg-[#FAF7F1]/96 backdrop-blur-md border border-[#B08D57] shadow-[0_10px_28px_-8px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/35'
+                        : 'atelier-pill'
                 }`}
               >
                 {/* Thin player silk ribbon on left edge */}
@@ -481,8 +501,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         value={player.cash}
                         className="font-mono-num font-semibold text-[11.5px] text-[#1F3A2E] whitespace-nowrap"
                       />
-                      <span className="text-[10px] font-medium text-[#6E655B] whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#6E655B] whitespace-nowrap">
                         {ownedTileIds.length} kota
+                        {justReceivedDeed && (
+                          <span
+                            className="px-1.5 py-px rounded-full text-[9px] font-bold text-[#FAF7F1]"
+                            style={{ backgroundColor: player.color }}
+                          >
+                            +1
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>

@@ -5,6 +5,7 @@ import {
   BannerNotice,
   BuildShowcaseEffect,
   FloatingCashItem,
+  PropertyBuyShowcaseEffect,
   SellShowcaseEffect,
   StampEffect,
   TradeShowcaseEffect,
@@ -93,6 +94,9 @@ export default function App() {
   const [jailSlam, setJailSlam] = useState<{ id: string; playerName: string; reason: string } | null>(
     null
   );
+  const [propertyBuyShowcase, setPropertyBuyShowcase] =
+    useState<PropertyBuyShowcaseEffect | null>(null);
+  const [recentDeedOwnerId, setRecentDeedOwnerId] = useState<string | null>(null);
   const [buildShowcase, setBuildShowcase] = useState<BuildShowcaseEffect | null>(null);
   const [tradeShowcase, setTradeShowcase] = useState<TradeShowcaseEffect | null>(null);
   const [sellShowcase, setSellShowcase] = useState<SellShowcaseEffect | null>(null);
@@ -104,6 +108,26 @@ export default function App() {
   const [showTradeModal, setShowTradeModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => soundEngine.isMuted());
+
+  const showTempPropertyBuyShowcase = useCallback(
+    (item: Omit<PropertyBuyShowcaseEffect, 'id'>) => {
+      const id = `pb_${Date.now()}_${Math.random()}`;
+      setPropertyBuyShowcase({ id, ...item });
+      const duration = fastModeRef.current ? 1120 : 1720;
+      window.setTimeout(() => {
+        setPropertyBuyShowcase((prev) => (prev?.id === id ? null : prev));
+      }, duration);
+    },
+    []
+  );
+
+  const handlePropertyDeedArrived = useCallback((playerId: string) => {
+    soundEngine.playTileSelect();
+    setRecentDeedOwnerId(playerId);
+    window.setTimeout(() => {
+      setRecentDeedOwnerId((prev) => (prev === playerId ? null : prev));
+    }, 950);
+  }, []);
 
   const showTempBuildShowcase = useCallback((item: Omit<BuildShowcaseEffect, 'id'>) => {
     const id = `bs_${Date.now()}_${Math.random()}`;
@@ -225,9 +249,44 @@ export default function App() {
 
             case 'PROPERTY_BOUGHT': {
               const tile = BOARD_TILES[ev.tileId];
+              const buyer = nextState.players.find((p) => p.id === ev.playerId);
+              const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
+              const headerHex = groupMeta
+                ? groupMeta.hex
+                : tile.kind === 'station'
+                  ? '#3B332B'
+                  : '#4C6B7C';
+              const headerTextHex = groupMeta ? groupMeta.textHex : '#FAF7F1';
+              const ownerColor = buyer?.color ?? '#962E2E';
+
               soundEngine.playPropertyBuy();
-              showTempStamp('TERJUAL!', `${tile.name} milik ${getName(ev.playerId)}`, 'emerald');
-              await sleep(320);
+              setSceneFx({
+                id: `fx_buy_${Date.now()}_${Math.random()}`,
+                type: 'BUY_PROPERTY',
+                tileId: ev.tileId,
+                headerColor: headerHex,
+                ownerColor,
+              });
+              showTempPropertyBuyShowcase({
+                tileId: tile.id,
+                tileName: tile.name,
+                tileKind:
+                  tile.kind === 'station'
+                    ? 'station'
+                    : tile.kind === 'utility'
+                      ? 'utility'
+                      : 'property',
+                province: tile.province,
+                headerHex,
+                headerTextHex,
+                price: ev.price,
+                playerId: ev.playerId,
+                playerName: buyer?.name ?? 'Pemain',
+                playerColor: ownerColor,
+                tokenId: buyer?.tokenId ?? 'garuda',
+                source: 'buy',
+              });
+              await sleep(fastModeRef.current ? 520 : 860);
               break;
             }
 
@@ -361,13 +420,44 @@ export default function App() {
 
             case 'AUCTION_WON': {
               const tile = BOARD_TILES[ev.tileId];
+              const winner = nextState.players.find((p) => p.id === ev.playerId);
+              const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
+              const headerHex = groupMeta
+                ? groupMeta.hex
+                : tile.kind === 'station'
+                  ? '#3B332B'
+                  : '#4C6B7C';
+              const headerTextHex = groupMeta ? groupMeta.textHex : '#FAF7F1';
+              const ownerColor = winner?.color ?? '#962E2E';
+
               soundEngine.playPropertyBuy();
-              showTempStamp(
-                'SOLD • LELANG!',
-                `${tile.name} dimenangkan ${getName(ev.playerId)}`,
-                'amber'
-              );
-              await sleep(360);
+              setSceneFx({
+                id: `fx_auc_${Date.now()}_${Math.random()}`,
+                type: 'BUY_PROPERTY',
+                tileId: ev.tileId,
+                headerColor: headerHex,
+                ownerColor,
+              });
+              showTempPropertyBuyShowcase({
+                tileId: tile.id,
+                tileName: tile.name,
+                tileKind:
+                  tile.kind === 'station'
+                    ? 'station'
+                    : tile.kind === 'utility'
+                      ? 'utility'
+                      : 'property',
+                province: tile.province,
+                headerHex,
+                headerTextHex,
+                price: ev.amount,
+                playerId: ev.playerId,
+                playerName: winner?.name ?? 'Pemain',
+                playerColor: ownerColor,
+                tokenId: winner?.tokenId ?? 'garuda',
+                source: 'auction',
+              });
+              await sleep(fastModeRef.current ? 520 : 860);
               break;
             }
 
@@ -441,6 +531,7 @@ export default function App() {
       myPeerId,
       pushCashEffect,
       showTempBanner,
+      showTempPropertyBuyShowcase,
       showTempBuildShowcase,
       showTempSellShowcase,
       showTempStamp,
@@ -913,6 +1004,7 @@ export default function App() {
           fastMode={fastMode}
           cameraMode={cameraMode}
           hoveredTile={anyModalOpen ? null : hoveredTile}
+          recentDeedOwnerId={recentDeedOwnerId}
           onlineRoomCode={mode === 'online' ? onlineLobby?.roomCode : undefined}
           onChangeCameraMode={(m) => {
             soundEngine.playUiClick();
@@ -960,9 +1052,12 @@ export default function App() {
         banner={banner}
         stamp={stamp}
         jailSlam={jailSlam}
+        propertyBuyShowcase={propertyBuyShowcase}
         buildShowcase={buildShowcase}
         tradeShowcase={tradeShowcase}
         sellShowcase={sellShowcase}
+        fastMode={fastMode}
+        onPropertyDeedArrived={handlePropertyDeedArrived}
       />
 
       {/* Interactive Modals */}

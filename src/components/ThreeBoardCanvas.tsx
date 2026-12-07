@@ -38,6 +38,13 @@ export type SceneEffect =
   | { id: string; type: 'SELL_PROPERTY'; tileId: number }
   | {
       id: string;
+      type: 'BUY_PROPERTY';
+      tileId: number;
+      headerColor: string;
+      ownerColor: string;
+    }
+  | {
+      id: string;
       type: 'TRADE';
       fromTileIds: number[];
       toTileIds: number[];
@@ -662,6 +669,125 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       });
     };
 
+    const spawnClaimDeedFx = (
+      x: number,
+      z: number,
+      headerColorHex: string,
+      ownerColorHex: string,
+      duration = 1220
+    ) => {
+      const group = new THREE.Group();
+      const cardGeom = new THREE.BoxGeometry(0.56, 0.036, 0.78);
+      const cardMat = new THREE.MeshStandardMaterial({
+        color: 0xfaf7f1,
+        emissive: 0xc5a467,
+        emissiveIntensity: 0.14,
+        roughness: 0.35,
+        metalness: 0.06,
+        transparent: true,
+        opacity: 1,
+      });
+      const cardMesh = new THREE.Mesh(cardGeom, cardMat);
+
+      const headerGeom = new THREE.BoxGeometry(0.57, 0.042, 0.19);
+      const headerMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(headerColorHex),
+        roughness: 0.4,
+        transparent: true,
+        opacity: 1,
+      });
+      const headerMesh = new THREE.Mesh(headerGeom, headerMat);
+      headerMesh.position.set(0, 0.005, -0.295);
+
+      const sealGeom = new THREE.BoxGeometry(0.46, 0.044, 0.14);
+      const sealMat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(ownerColorHex),
+        emissive: new THREE.Color(ownerColorHex),
+        emissiveIntensity: 0.28,
+        roughness: 0.32,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0,
+      });
+      const sealMesh = new THREE.Mesh(sealGeom, sealMat);
+      sealMesh.position.set(0, 0.008, 0.24);
+
+      const brassFrameGeom = new THREE.BoxGeometry(0.6, 0.024, 0.82);
+      const brassFrameMat = new THREE.MeshStandardMaterial({
+        color: 0xc8a664,
+        metalness: 0.78,
+        roughness: 0.26,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const brassFrame = new THREE.Mesh(brassFrameGeom, brassFrameMat);
+      brassFrame.position.y = -0.006;
+
+      group.add(brassFrame, cardMesh, headerMesh, sealMesh);
+      group.position.set(x, BOARD_TOP_Y + 0.14, z);
+      fxGroup.add(group);
+
+      const outLen = Math.hypot(x, z) || 1;
+      const outDirX = x / outLen;
+      const outDirZ = z / outLen;
+
+      activeFxItems.push({
+        obj: group,
+        startTime: performance.now(),
+        duration,
+        update: (t) => {
+          if (t < 0.45) {
+            // Stage 1: Rise & showcase spin above the tile
+            const p = t / 0.45;
+            const ease = 1 - Math.pow(1 - p, 3);
+            group.position.set(x, BOARD_TOP_Y + 0.14 + ease * 1.85, z);
+            group.rotation.y = ease * Math.PI * 1.25;
+            group.rotation.x = -0.38 * ease;
+            group.scale.setScalar(0.7 + ease * 0.42);
+            sealMat.opacity = Math.max(0, (p - 0.55) / 0.45);
+          } else if (t < 0.68) {
+            // Stage 2: Poised ownership seal endorsement
+            const p = (t - 0.45) / 0.23;
+            const pulse = 1 + Math.sin(p * Math.PI) * 0.09;
+            group.position.set(x, BOARD_TOP_Y + 1.99 + Math.sin(p * Math.PI) * 0.08, z);
+            group.rotation.y = Math.PI * 1.25 + p * 0.35;
+            group.rotation.x = -0.38;
+            group.scale.setScalar(1.12 * pulse);
+            sealMat.opacity = 1;
+            sealMat.emissiveIntensity = 0.28 + Math.sin(p * Math.PI) * 0.55;
+          } else {
+            // Stage 3: Glide gracefully outward toward owner's portfolio
+            const p = (t - 0.68) / 0.32;
+            const ease = p * p;
+            group.position.set(
+              x + outDirX * ease * 2.6,
+              BOARD_TOP_Y + 1.99 + ease * 1.5,
+              z + outDirZ * ease * 2.6
+            );
+            group.rotation.y = Math.PI * 1.6 + ease * 0.8;
+            group.rotation.x = -0.38 - ease * 0.25;
+            group.scale.setScalar(1.12 * (1 - ease * 0.68));
+            const alpha = Math.max(0, 1 - p);
+            cardMat.opacity = alpha;
+            headerMat.opacity = alpha;
+            sealMat.opacity = alpha;
+            brassFrameMat.opacity = alpha * 0.92;
+          }
+        },
+        cleanup: () => {
+          fxGroup.remove(group);
+          cardGeom.dispose();
+          cardMat.dispose();
+          headerGeom.dispose();
+          headerMat.dispose();
+          sealGeom.dispose();
+          sealMat.dispose();
+          brassFrameGeom.dispose();
+          brassFrameMat.dispose();
+        },
+      });
+    };
+
     triggerSceneFxRef.current = (fx: SceneEffect) => {
       if (fx.type === 'BUILD') {
         const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
@@ -671,6 +797,14 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           spawnRingFx(tf.x, tf.z, 0xd4b16a, 2.9, 960);
         }
         spawnGoldMotesFx(tf.x, tf.z, fx.isHotel ? 0xe0b341 : 0xc8a664, fx.isHotel ? 16 : 10, 900);
+      } else if (fx.type === 'BUY_PROPERTY') {
+        const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
+        if (!tf) return;
+        const ownerInt = new THREE.Color(fx.ownerColor).getHex();
+        spawnRingFx(tf.x, tf.z, ownerInt, 2.25, 860);
+        spawnRingFx(tf.x, tf.z, 0xc8a664, 2.75, 1020);
+        spawnClaimDeedFx(tf.x, tf.z, fx.headerColor, fx.ownerColor, 1220);
+        spawnGoldMotesFx(tf.x, tf.z, 0xd4b16a, 12, 950);
       } else if (fx.type === 'SELL_BUILDING' || fx.type === 'SELL_PROPERTY') {
         const tf = ALL_TILE_TRANSFORMS_3D[fx.tileId];
         if (!tf) return;
