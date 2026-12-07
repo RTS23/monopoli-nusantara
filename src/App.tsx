@@ -4,13 +4,14 @@ import {
   AnimationOverlay,
   BannerNotice,
   BuildShowcaseEffect,
+  CashTransferEffect,
   FloatingCashItem,
   PropertyBuyShowcaseEffect,
   SellShowcaseEffect,
   StampEffect,
   TradeShowcaseEffect,
 } from './components/AnimationOverlay';
-import { GameHUD } from './components/GameHUD';
+import { GameHUD, PlayerCashPulse } from './components/GameHUD';
 import { LobbyScreen } from './components/LobbyScreen';
 import { AuctionModal } from './components/Modals/AuctionModal';
 import { BuildPopoutModal } from './components/Modals/BuildPopoutModal';
@@ -81,6 +82,7 @@ export default function App() {
 
   // 3D Animation states
   const [displayPositions, setDisplayPositions] = useState<Record<string, number>>({});
+  const [displayCash, setDisplayCash] = useState<Record<string, number>>({});
   const [highlightedTileId, setHighlightedTileId] = useState<number | null>(null);
   const [diceRollKey, setDiceRollKey] = useState(0);
   const [sceneFx, setSceneFx] = useState<SceneEffect | null>(null);
@@ -89,6 +91,8 @@ export default function App() {
 
   // Visual overlays
   const [cashEffects, setCashEffects] = useState<FloatingCashItem[]>([]);
+  const [cashTransfers, setCashTransfers] = useState<CashTransferEffect[]>([]);
+  const [playerCashPulses, setPlayerCashPulses] = useState<Record<string, PlayerCashPulse>>({});
   const [banner, setBanner] = useState<BannerNotice | null>(null);
   const [stamp, setStamp] = useState<StampEffect | null>(null);
   const [jailSlam, setJailSlam] = useState<{ id: string; playerName: string; reason: string } | null>(
@@ -183,12 +187,45 @@ export default function App() {
     }, 2400);
   }, []);
 
+  const pushPlayerCashPulse = useCallback((playerId: string, delta: number, reason: string) => {
+    const id = `cp_${Date.now()}_${Math.random()}`;
+    setPlayerCashPulses((prev) => ({ ...prev, [playerId]: { id, delta, reason } }));
+    window.setTimeout(() => {
+      setPlayerCashPulses((prev) => {
+        if (prev[playerId]?.id !== id) return prev;
+        const next = { ...prev };
+        delete next[playerId];
+        return next;
+      });
+    }, 1550);
+  }, []);
+
+  const pushCashTransfer = useCallback(
+    (from: string, to: string, amount: number, reason: string) => {
+      const id = `ct_${Date.now()}_${Math.random()}`;
+      setCashTransfers((prev) => [...prev.slice(-4), { id, from, to, amount, reason }]);
+      const duration = fastModeRef.current ? 780 : 1150;
+      window.setTimeout(() => {
+        setCashTransfers((prev) => prev.filter((item) => item.id !== id));
+      }, duration);
+    },
+    []
+  );
+
   const syncDisplayPositionsFromState = useCallback((st: GameState) => {
     const map: Record<string, number> = {};
     for (const p of st.players) {
       map[p.id] = p.position;
     }
     setDisplayPositions(map);
+  }, []);
+
+  const syncDisplayCashFromState = useCallback((st: GameState) => {
+    const map: Record<string, number> = {};
+    for (const p of st.players) {
+      map[p.id] = p.cash;
+    }
+    setDisplayCash(map);
   }, []);
 
   const playEventsSequentially = useCallback(
@@ -198,6 +235,7 @@ export default function App() {
 
       if (events.length === 0) {
         syncDisplayPositionsFromState(nextState);
+        syncDisplayCashFromState(nextState);
         return;
       }
 
@@ -240,10 +278,30 @@ export default function App() {
             }
 
             case 'CASH_CHANGE': {
+              const absAmt = Math.abs(ev.delta);
               if (ev.delta >= 0) soundEngine.playCashGain();
               else soundEngine.playCashPay();
+
+              setDisplayCash((prev) => {
+                const fallbackPrev =
+                  (nextState.players.find((p) => p.id === ev.playerId)?.cash ?? 0) - ev.delta;
+                const base = prev[ev.playerId] ?? fallbackPrev;
+                return { ...prev, [ev.playerId]: Math.max(0, base + ev.delta) };
+              });
+
+              pushPlayerCashPulse(ev.playerId, ev.delta, ev.reason);
+
+              if (absAmt > 0) {
+                const cp = ev.counterpartyId ?? 'bank';
+                if (ev.delta < 0) {
+                  pushCashTransfer(ev.playerId, cp, absAmt, ev.reason);
+                } else if (cp === 'bank') {
+                  pushCashTransfer('bank', ev.playerId, absAmt, ev.reason);
+                }
+              }
+
               pushCashEffect(getName(ev.playerId), ev.delta, ev.reason);
-              await sleep(180);
+              await sleep(fastModeRef.current ? 190 : 310);
               break;
             }
 
@@ -521,6 +579,7 @@ export default function App() {
       } finally {
         if (!stale()) {
           syncDisplayPositionsFromState(nextState);
+          syncDisplayCashFromState(nextState);
           setHighlightedTileId(null);
           setIsAnimating(false);
         }
@@ -530,12 +589,15 @@ export default function App() {
       mode,
       myPeerId,
       pushCashEffect,
+      pushCashTransfer,
+      pushPlayerCashPulse,
       showTempBanner,
       showTempPropertyBuyShowcase,
       showTempBuildShowcase,
       showTempSellShowcase,
       showTempStamp,
       showTempTradeShowcase,
+      syncDisplayCashFromState,
       syncDisplayPositionsFromState,
     ]
   );
@@ -777,6 +839,7 @@ export default function App() {
     setMode('local');
     const initial = createInitialGameState(players, settings);
     syncDisplayPositionsFromState(initial);
+    syncDisplayCashFromState(initial);
     setGameState(initial);
     saveLocalGame(initial);
     setHasSavedGame(true);
@@ -793,6 +856,7 @@ export default function App() {
     soundEngine.playUiClick();
     setMode('local');
     syncDisplayPositionsFromState(saved);
+    syncDisplayCashFromState(saved);
     setGameState(saved);
   };
 
@@ -866,6 +930,7 @@ export default function App() {
     setOnlineLobby(startedLobby);
     const initial = createInitialGameState(onlineLobby.players, onlineLobby.settings);
     syncDisplayPositionsFromState(initial);
+    syncDisplayCashFromState(initial);
     setGameState(initial);
     p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: startedLobby });
     p2pRef.current?.broadcast({ type: 'GAME_SYNC', state: initial, events: [] });
@@ -997,6 +1062,8 @@ export default function App() {
         <GameHUD
           state={gameState}
           displayPositions={displayPositions}
+          displayCash={displayCash}
+          playerCashPulses={playerCashPulses}
           localPlayerIds={localPlayerIds}
           canControlCurrent={canControlCurrent}
           isAnimating={isAnimating}
@@ -1049,6 +1116,7 @@ export default function App() {
       {/* Per-Activity Visual Animations Overlay */}
       <AnimationOverlay
         cashEffects={cashEffects}
+        cashTransfers={cashTransfers}
         banner={banner}
         stamp={stamp}
         jailSlam={jailSlam}

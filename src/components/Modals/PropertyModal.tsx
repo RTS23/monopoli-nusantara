@@ -11,6 +11,7 @@ import {
   getSellPropertyValue,
   getUnmortgageCost,
   isPurchasableTile,
+  ownsFullGroup,
 } from '../../engine/rules';
 import { GameAction, GameState } from '../../engine/types';
 import { formatRupiah } from '../../utils/format';
@@ -38,6 +39,10 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
 
   const ownership = state.properties[tileId];
   const owner = ownership ? state.players.find((p) => p.id === ownership.ownerId) : undefined;
+  const hasMonopoly = Boolean(
+    ownership && tile.group && ownsFullGroup(state, ownership.ownerId, tile.group)
+  );
+  const rentMult = hasMonopoly ? 2 : 1;
   const current = state.players[state.currentPlayerIndex];
   const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
 
@@ -164,15 +169,26 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
 
           {tile.kind === 'property' && tile.rents && (
             <div className="space-y-1.5 text-xs rounded-xl p-3.5 bg-[#F4EFE6]/70 border border-[#1D1A16]/10">
-              <div className="flex justify-between">
-                <span className="text-[#5C5349]">Sewa Dasar</span>
+              {hasMonopoly ? (
+                <div className="mb-1.5 px-2.5 py-1.5 rounded-lg bg-[#EFE7D4] border border-[#C5A467]/60 text-[11px] font-semibold text-[#6E5329] text-center">
+                  Monopoli Komplek Aktif — Seluruh Harga Sewa 2× Lipat
+                </div>
+              ) : (
+                <div className="mb-1.5 px-2.5 py-1 rounded-lg bg-[#FAF7F1] border border-[#1D1A16]/10 text-[10.5px] text-[#6E655B] text-center">
+                  Monopoli 1 komplek warna menggandakan seluruh sewa <strong className="text-[#1F3A2E]">2× lipat</strong>
+                </div>
+              )}
+              <div
+                className={`flex justify-between px-2 py-0.5 rounded-md ${
+                  ownership && ownership.houses === 0 && !ownership.mortgaged
+                    ? 'bg-[#E4EFE9] text-[#1F3A2E] font-semibold'
+                    : 'text-[#5C5349]'
+                }`}
+              >
+                <span>Tanah Kosong{hasMonopoly ? ' (2×)' : ''}</span>
                 <strong className="font-mono-num text-[#1D1A16]">
-                  {formatRupiah(tile.rents[0])}
+                  {formatRupiah(tile.rents[0] * rentMult)}
                 </strong>
-              </div>
-              <div className="flex justify-between text-[#1F3A2E]">
-                <span className="font-medium">Sewa Monopoli (1 Grup)</span>
-                <strong className="font-mono-num">{formatRupiah(tile.rents[0] * 2)}</strong>
               </div>
               <div className="border-t border-[#1D1A16]/10 my-1.5" />
               {[1, 2, 3, 4].map((h) => (
@@ -182,8 +198,12 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                     ownership?.houses === h ? 'bg-[#E4EFE9] text-[#1F3A2E] font-semibold' : 'text-[#5C5349]'
                   }`}
                 >
-                  <span>Dengan {h} Rumah Joglo</span>
-                  <span className="font-mono-num text-[#1D1A16]">{formatRupiah(tile.rents![h])}</span>
+                  <span>
+                    Dengan {h} Rumah Joglo{hasMonopoly ? ' (2×)' : ''}
+                  </span>
+                  <span className="font-mono-num text-[#1D1A16]">
+                    {formatRupiah(tile.rents![h] * rentMult)}
+                  </span>
                 </div>
               ))}
               <div
@@ -194,9 +214,9 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
                 }`}
               >
                 <span className="inline-flex items-center gap-1 font-medium">
-                  <Crown className="w-3.5 h-3.5" /> Dengan 1 Grand Hotel
+                  <Crown className="w-3.5 h-3.5" /> Dengan 1 Grand Hotel{hasMonopoly ? ' (2×)' : ''}
                 </span>
-                <strong className="font-mono-num">{formatRupiah(tile.rents[5])}</strong>
+                <strong className="font-mono-num">{formatRupiah(tile.rents[5] * rentMult)}</strong>
               </div>
               <div className="border-t border-[#1D1A16]/10 pt-2 flex justify-between text-[#6E655B]">
                 <span>Biaya Bangun</span>

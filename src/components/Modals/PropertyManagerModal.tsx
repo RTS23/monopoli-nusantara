@@ -101,10 +101,10 @@ const AssetDeedCard: React.FC<AssetDeedCardProps> = ({
   const activeTierLabel = (() => {
     if (prop.mortgaged) return 'Sedang Dihipotek';
     if (tile.kind === 'property') {
-      if (prop.houses === 5) return 'Tarif Grand Hotel';
-      if (prop.houses > 0) return `Tarif ${prop.houses} Rumah Joglo`;
-      if (fullSet) return 'Tarif Monopoli (2×)';
-      return 'Tarif Tanah Kosong';
+      const monoSuffix = fullSet ? ' · Monopoli 2×' : '';
+      if (prop.houses === 5) return `Grand Hotel${monoSuffix}`;
+      if (prop.houses > 0) return `${prop.houses} Rumah Joglo${monoSuffix}`;
+      return fullSet ? 'Tanah Kosong · Monopoli 2×' : 'Tarif Tanah Kosong';
     }
     if (tile.kind === 'station') return `Tarif ${ownedStations} Stasiun`;
     return ownedUtilities >= 2 ? 'Tarif 2 Utilitas (10×)' : 'Tarif 1 Utilitas (4×)';
@@ -464,40 +464,40 @@ const AssetDeedCard: React.FC<AssetDeedCardProps> = ({
             <div className="pl-4 pr-3 py-2.5 flex-1 space-y-1 text-[11px]">
               {tile.kind === 'property' && tile.rents && (
                 <>
+                  {fullSet && (
+                    <div className="mb-1 px-2 py-1 rounded-lg bg-[#EFE7D4] border border-[#C5A467]/60 text-[10px] font-semibold text-[#6E5329] text-center">
+                      Monopoli Komplek Aktif · Semua Tarif 2×
+                    </div>
+                  )}
                   {[
                     {
-                      label: 'Tanah Kosong',
-                      value: formatRupiah(tile.rents[0]),
-                      active: !prop.mortgaged && prop.houses === 0 && !fullSet,
+                      label: `Tanah Kosong${fullSet ? ' (2×)' : ''}`,
+                      value: formatRupiah(tile.rents[0] * (fullSet ? 2 : 1)),
+                      active: !prop.mortgaged && prop.houses === 0,
                     },
                     {
-                      label: 'Monopoli Warna (2×)',
-                      value: formatRupiah(tile.rents[0] * 2),
-                      active: !prop.mortgaged && prop.houses === 0 && fullSet,
-                    },
-                    {
-                      label: '1 Rumah Joglo',
-                      value: formatRupiah(tile.rents[1]),
+                      label: `1 Rumah Joglo${fullSet ? ' (2×)' : ''}`,
+                      value: formatRupiah(tile.rents[1] * (fullSet ? 2 : 1)),
                       active: !prop.mortgaged && prop.houses === 1,
                     },
                     {
-                      label: '2 Rumah Joglo',
-                      value: formatRupiah(tile.rents[2]),
+                      label: `2 Rumah Joglo${fullSet ? ' (2×)' : ''}`,
+                      value: formatRupiah(tile.rents[2] * (fullSet ? 2 : 1)),
                       active: !prop.mortgaged && prop.houses === 2,
                     },
                     {
-                      label: '3 Rumah Joglo',
-                      value: formatRupiah(tile.rents[3]),
+                      label: `3 Rumah Joglo${fullSet ? ' (2×)' : ''}`,
+                      value: formatRupiah(tile.rents[3] * (fullSet ? 2 : 1)),
                       active: !prop.mortgaged && prop.houses === 3,
                     },
                     {
-                      label: '4 Rumah Joglo',
-                      value: formatRupiah(tile.rents[4]),
+                      label: `4 Rumah Joglo${fullSet ? ' (2×)' : ''}`,
+                      value: formatRupiah(tile.rents[4] * (fullSet ? 2 : 1)),
                       active: !prop.mortgaged && prop.houses === 4,
                     },
                     {
-                      label: 'Grand Hotel',
-                      value: formatRupiah(tile.rents[5]),
+                      label: `Grand Hotel${fullSet ? ' (2×)' : ''}`,
+                      value: formatRupiah(tile.rents[5] * (fullSet ? 2 : 1)),
                       active: !prop.mortgaged && prop.houses === 5,
                       hotel: true,
                     },

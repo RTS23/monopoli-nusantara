@@ -16,7 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { TokenId } from '../engine/types';
-import { formatRupiah } from '../utils/format';
+import { formatRupiah, formatRupiahShort } from '../utils/format';
 import { CityPostcard } from './CityPostcard';
 import { TokenIcon } from './Icons';
 
@@ -85,8 +85,17 @@ export interface PropertyBuyShowcaseEffect {
   source: 'buy' | 'auction';
 }
 
+export interface CashTransferEffect {
+  id: string;
+  from: string; // playerId or 'bank'
+  to: string; // playerId or 'bank'
+  amount: number;
+  reason: string;
+}
+
 interface AnimationOverlayProps {
   cashEffects: FloatingCashItem[];
+  cashTransfers?: CashTransferEffect[];
   banner: BannerNotice | null;
   stamp: StampEffect | null;
   jailSlam: { id: string; playerName: string; reason: string } | null;
@@ -303,8 +312,111 @@ const PropertyAcquisitionCard: React.FC<{
   );
 };
 
+function getAnchorCenter(targetId: string): { x: number; y: number } {
+  if (typeof window === 'undefined') return { x: 0, y: 0 };
+  if (targetId === 'bank') {
+    return { x: window.innerWidth / 2, y: window.innerHeight * 0.48 };
+  }
+  const nodes = document.querySelectorAll<HTMLElement>(`[data-player-card="${targetId}"]`);
+  for (const el of Array.from(nodes)) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+    }
+  }
+  return { x: window.innerWidth * 0.16, y: window.innerHeight * 0.12 };
+}
+
+const CashTransferFlight: React.FC<{
+  transfer: CashTransferEffect;
+  fastMode?: boolean;
+}> = ({ transfer, fastMode = false }) => {
+  const [coords, setCoords] = useState<{
+    start: { x: number; y: number };
+    end: { x: number; y: number };
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    setCoords({
+      start: getAnchorCenter(transfer.from),
+      end: getAnchorCenter(transfer.to),
+    });
+  }, [transfer.id, transfer.from, transfer.to]);
+
+  if (!coords) return null;
+
+  const isPlayerGain = transfer.to !== 'bank';
+  const duration = fastMode ? 0.44 : 0.72;
+  const midX = (coords.start.x + coords.end.x) / 2;
+  const midY = Math.min(coords.start.y, coords.end.y) - 36;
+  const billCount = transfer.amount >= 1_500_000 ? 4 : 3;
+
+  return (
+    <div className="fixed inset-0 pointer-events-none z-50">
+      {Array.from({ length: billCount }).map((_, idx) => {
+        const spreadX = (idx - (billCount - 1) / 2) * 18;
+        const spreadY = (idx - (billCount - 1) / 2) * 8;
+        const tilt = (idx - (billCount - 1) / 2) * 10;
+        return (
+          <motion.div
+            key={`${transfer.id}-bill-${idx}`}
+            initial={{
+              x: coords.start.x - 42,
+              y: coords.start.y - 18,
+              scale: 0.62,
+              rotate: tilt - 10,
+              opacity: 0,
+            }}
+            animate={{
+              x: [coords.start.x - 42, midX + spreadX - 42, coords.end.x - 42],
+              y: [coords.start.y - 18, midY + spreadY - 18, coords.end.y - 18],
+              scale: [0.68, 1.04, 0.56],
+              rotate: [tilt - 10, tilt, tilt + 8],
+              opacity: [0, 1, 1, 0],
+            }}
+            transition={{
+              duration,
+              delay: idx * (fastMode ? 0.045 : 0.075),
+              ease: [0.22, 1, 0.36, 1],
+              times: [0, 0.45, 1],
+            }}
+            className={`fixed top-0 left-0 w-[84px] h-[38px] rounded-lg border shadow-[0_10px_22px_-6px_rgba(29,24,18,0.38)] flex items-center justify-between px-2 overflow-hidden ${
+              isPlayerGain
+                ? 'bg-[#FAF7F1] border-[#1F3A2E]/65 text-[#1F3A2E]'
+                : 'bg-[#FAF7F1] border-[#8F2D2D]/60 text-[#8F2D2D]'
+            }`}
+          >
+            {/* Inner filigree hairline */}
+            <div
+              className={`absolute inset-[3px] rounded border pointer-events-none ${
+                isPlayerGain ? 'border-[#C5A467]/55' : 'border-[#8F2D2D]/25'
+              }`}
+            />
+            <span
+              className={`relative z-10 w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold ${
+                isPlayerGain
+                  ? 'bg-[#1F3A2E] text-[#E6C98B]'
+                  : 'bg-[#8F2D2D] text-[#FAF7F1]'
+              }`}
+            >
+              Rp
+            </span>
+            <span className="relative z-10 font-mono-num font-bold text-[10px] tracking-tight truncate">
+              {formatRupiahShort(transfer.amount).replace(/^Rp\s*/, '')}
+            </span>
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+};
+
 export const AnimationOverlay: React.FC<AnimationOverlayProps> = ({
   cashEffects,
+  cashTransfers = [],
   banner,
   stamp,
   jailSlam,
@@ -317,6 +429,13 @@ export const AnimationOverlay: React.FC<AnimationOverlayProps> = ({
 }) => {
   return (
     <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
+      {/* Flying Archival Rupiah Banknotes between Players & Bank */}
+      <AnimatePresence>
+        {cashTransfers.map((tr) => (
+          <CashTransferFlight key={tr.id} transfer={tr} fastMode={fastMode} />
+        ))}
+      </AnimatePresence>
+
       {/* Archival Property Acquisition Deed Stamp & Fly-to-Owner */}
       <AnimatePresence>
         {propertyBuyShowcase && (

@@ -817,11 +817,11 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
         const groupName = COLOR_GROUP_META[tile.group].name;
         events.push({
           type: 'BANNER',
-          title: 'MONOPOLI TERCAPAI!',
-          subtitle: `${current.name} menguasai penuh ${groupName} — sewa tanah kosong 2× lipat!`,
+          title: 'MONOPOLI KOMPLEK!',
+          subtitle: `${current.name} menguasai penuh ${groupName} — seluruh sewa komplek ini 2× lipat!`,
           tone: 'gold',
         });
-        pushLog(state, `⭐ ${current.name} meraih MONOPOLI grup ${groupName}!`, 'property');
+        pushLog(state, `⭐ ${current.name} meraih MONOPOLI KOMPLEK ${groupName} (sewa 2× lipat)!`, 'property');
       }
 
       finishLandingStep(state, events);

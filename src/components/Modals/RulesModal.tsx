@@ -80,9 +80,10 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
               (properti yang baru dibeli belum bisa langsung dibangun di giliran yang sama).
               Pembangunan dilakukan berurutan dari <strong className="text-[#1D1A16]">1–4 Rumah Joglo</strong>{' '}
               hingga <strong className="text-[#1D1A16]">Grand Hotel</strong>, dengan batas{' '}
-              <strong className="text-[#1D1A16]">maksimal 1 kali bangun per giliran</strong>. Saat
-              singgah kembali di kotamu sendiri, pop-out pembangunan beserta simulasi sewa baru akan
-              otomatis muncul.
+              <strong className="text-[#1D1A16]">maksimal 1 kali bangun per giliran</strong>. Jika
+              kamu menguasai seluruh kota dalam satu komplek warna (<strong className="text-[#1D1A16]">Monopoli Komplek</strong>),
+              seluruh harga sewa di komplek tersebut otomatis dikali{' '}
+              <strong className="text-[#1D1A16]">2× lipat</strong> (termasuk rumah &amp; hotel).
             </p>
           </section>
           <section className="p-4 rounded-xl atelier-inset">

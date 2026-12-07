@@ -110,19 +110,22 @@ describe('Monopoli Nusantara Game Engine', () => {
 
   it('enforces rent calculation (single, monopoly 2x, houses, stations, utilities, mortgage)', () => {
     const state = createInitialGameState(makeTwoPlayers());
-    // Single brown property: Banda Aceh (base rent 20k)
+    // Single brown property: Banda Aceh (base rent 20k, 1 house 100k, Hotel 2.5M)
     state.properties[1] = { ownerId: 'p1', houses: 0, mortgaged: false };
     expect(calculateRent(state, 1, 7)).toBe(20_000);
-
-    // Monopoly on brown (1 + 3): 2x base rent = 40k
-    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
-    expect(calculateRent(state, 1, 7)).toBe(40_000);
-
-    // 1 house on Banda Aceh = 100k, Hotel = 2.5M
     state.properties[1].houses = 1;
     expect(calculateRent(state, 1, 7)).toBe(100_000);
     state.properties[1].houses = 5;
     expect(calculateRent(state, 1, 7)).toBe(2_500_000);
+
+    // Monopoly Komplek on brown (1 + 3): ALL rents multiplied by 2x!
+    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    state.properties[1].houses = 0;
+    expect(calculateRent(state, 1, 7)).toBe(40_000); // 20k * 2
+    state.properties[1].houses = 1;
+    expect(calculateRent(state, 1, 7)).toBe(200_000); // 100k * 2
+    state.properties[1].houses = 5;
+    expect(calculateRent(state, 1, 7)).toBe(5_000_000); // 2.5M * 2
 
     // Mortgaged property = 0 rent
     state.properties[1].houses = 0;

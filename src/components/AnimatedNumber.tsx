@@ -1,12 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { formatRupiah } from '../utils/format';
+import { formatRupiah, formatRupiahShort } from '../utils/format';
 
 interface AnimatedRupiahProps {
   value: number;
+  compact?: boolean;
   className?: string;
 }
 
-export const AnimatedRupiah: React.FC<AnimatedRupiahProps> = ({ value, className = '' }) => {
+export const AnimatedRupiah: React.FC<AnimatedRupiahProps> = ({
+  value,
+  compact = false,
+  className = '',
+}) => {
   const [display, setDisplay] = useState(value);
   const prevRef = useRef(value);
   const [flash, setFlash] = useState<'up' | 'down' | null>(null);
@@ -17,7 +22,7 @@ export const AnimatedRupiah: React.FC<AnimatedRupiahProps> = ({ value, className
     if (startVal === endVal) return;
 
     setFlash(endVal > startVal ? 'up' : 'down');
-    const duration = 420;
+    const duration = 520;
     const startTime = performance.now();
     let rafId = 0;
 
@@ -28,12 +33,13 @@ export const AnimatedRupiah: React.FC<AnimatedRupiahProps> = ({ value, className
       if (progress < 1) {
         rafId = requestAnimationFrame(tick);
       } else {
+        setDisplay(endVal);
         prevRef.current = endVal;
       }
     };
 
     rafId = requestAnimationFrame(tick);
-    const flashTimer = window.setTimeout(() => setFlash(null), 650);
+    const flashTimer = window.setTimeout(() => setFlash(null), 820);
 
     return () => {
       cancelAnimationFrame(rafId);
@@ -44,14 +50,14 @@ export const AnimatedRupiah: React.FC<AnimatedRupiahProps> = ({ value, className
 
   const flashClass =
     flash === 'up'
-      ? 'text-emerald-400 scale-[1.03]'
+      ? '!text-[#15803D] scale-[1.07]'
       : flash === 'down'
-        ? 'text-rose-400 scale-[0.98]'
+        ? '!text-[#B91C1C] scale-[0.95]'
         : '';
 
   return (
-    <span className={`inline-block transition-all duration-200 ${className} ${flashClass}`}>
-      {formatRupiah(display)}
+    <span className={`inline-block origin-left transition-all duration-200 ${className} ${flashClass}`}>
+      {compact ? formatRupiahShort(display) : formatRupiah(display)}
     </span>
   );
 };

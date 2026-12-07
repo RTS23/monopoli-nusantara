@@ -73,11 +73,9 @@ export function calculateRent(
   if (!tile || !prop || prop.mortgaged) return 0;
 
   if (tile.kind === 'property' && tile.rents && tile.group) {
-    if (prop.houses === 0) {
-      const hasMonopoly = ownsFullGroup(state, prop.ownerId, tile.group);
-      return hasMonopoly ? tile.rents[0] * 2 : tile.rents[0];
-    }
-    return tile.rents[Math.min(prop.houses, 5)];
+    const hasMonopoly = ownsFullGroup(state, prop.ownerId, tile.group);
+    const baseRent = tile.rents[Math.min(prop.houses, 5)];
+    return hasMonopoly ? baseRent * 2 : baseRent;
   }
 
   if (tile.kind === 'station') {
@@ -257,9 +255,10 @@ export function getBuildUpgradePreview(
   if (!tile || tile.kind !== 'property' || !tile.rents || !tile.houseCost || !prop) return null;
   if (prop.houses >= 5) return null;
 
+  const hasMonopoly = tile.group ? ownsFullGroup(state, prop.ownerId, tile.group) : false;
   const currentRent = calculateRent(state, tileId, 7);
   const nextLevel = prop.houses + 1;
-  const nextRent = tile.rents[nextLevel];
+  const nextRent = hasMonopoly ? tile.rents[nextLevel] * 2 : tile.rents[nextLevel];
   return {
     currentLevel: prop.houses,
     nextLevel,

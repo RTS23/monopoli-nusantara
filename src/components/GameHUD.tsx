@@ -42,9 +42,17 @@ import { AnimatedRupiah } from './AnimatedNumber';
 import { TokenIcon } from './Icons';
 import { CameraMode } from './ThreeBoardCanvas';
 
+export interface PlayerCashPulse {
+  id: string;
+  delta: number;
+  reason: string;
+}
+
 interface GameHUDProps {
   state: GameState;
   displayPositions: Record<string, number>;
+  displayCash?: Record<string, number>;
+  playerCashPulses?: Record<string, PlayerCashPulse>;
   localPlayerIds: string[];
   canControlCurrent: boolean;
   isAnimating: boolean;
@@ -69,6 +77,8 @@ interface GameHUDProps {
 export const GameHUD: React.FC<GameHUDProps> = ({
   state,
   displayPositions,
+  displayCash = {},
+  playerCashPulses = {},
   localPlayerIds,
   canControlCurrent,
   isAnimating,
@@ -258,74 +268,106 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             const ownedCountForPlayer = getPlayerProperties(state, player.id).length;
             const isExpanded = expandedPlayerId === player.id;
             const justReceivedDeed = recentDeedOwnerId === player.id;
+            const shownCash = displayCash[player.id] ?? player.cash;
+            const cashPulse = playerCashPulses[player.id];
+            const cashRingClass = cashPulse
+              ? cashPulse.delta >= 0
+                ? 'ring-2 ring-[#15803D]/70 border-[#15803D]/60 shadow-[0_0_20px_-4px_rgba(21,128,61,0.55)]'
+                : 'ring-2 ring-[#B91C1C]/65 border-[#B91C1C]/55 shadow-[0_0_20px_-4px_rgba(185,28,28,0.5)]'
+              : '';
 
             return (
-              <button
-                key={player.id}
-                type="button"
-                data-player-card={player.id}
-                onClick={() =>
-                  !player.bankrupt && setExpandedPlayerId(isExpanded ? null : player.id)
-                }
-                className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-left transition-all cursor-pointer overflow-hidden ${
-                  player.bankrupt
-                    ? 'bg-[#EAE4DA]/80 border border-[#1D1A16]/12 opacity-55 grayscale'
-                    : justReceivedDeed
-                      ? 'bg-[#FAF7F1] border border-[#C5A467] ring-2 ring-[#C5A467]/85 shadow-[0_0_24px_-4px_rgba(197,164,103,0.75)] scale-[1.02]'
-                      : isCurrent
-                        ? 'bg-[#FAF7F1] border border-[#B08D57] shadow-[0_6px_18px_-6px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/40'
-                        : 'atelier-pill'
-                }`}
-              >
-                {/* Thin vertical silk ribbon marker */}
-                <span
-                  className="absolute left-0 top-0 bottom-0 w-1"
-                  style={{ backgroundColor: player.color }}
-                />
-                <div
-                  className="relative w-6.5 h-6.5 rounded-lg flex items-center justify-center text-[#FAF7F1] shrink-0 ml-0.5"
-                  style={{ backgroundColor: player.color }}
-                >
-                  <TokenIcon tokenId={player.tokenId} className="w-3.5 h-3.5" />
-                  {richestPlayerId === player.id && (
-                    <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-[#C5A467] border border-[#FAF7F1] flex items-center justify-center text-[#1D1A16]">
-                      <Crown className="w-2 h-2" strokeWidth={2.2} />
-                    </span>
+              <div key={player.id} className="relative">
+                <AnimatePresence>
+                  {cashPulse && (
+                    <motion.div
+                      key={cashPulse.id}
+                      initial={{ opacity: 0, y: cashPulse.delta >= 0 ? 8 : -6, scale: 0.82 }}
+                      animate={{ opacity: 1, y: cashPulse.delta >= 0 ? -4 : 2, scale: 1 }}
+                      exit={{ opacity: 0, y: cashPulse.delta >= 0 ? -16 : 12, scale: 0.9 }}
+                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      className={`pointer-events-none absolute -top-3 right-1.5 z-30 px-2 py-0.5 rounded-full font-mono-num font-bold text-[10px] shadow-md border whitespace-nowrap ${
+                        cashPulse.delta >= 0
+                          ? 'bg-[#1F3A2E] text-[#E6F4EC] border-[#C5A467]/70'
+                          : 'bg-[#8F2D2D] text-[#FAF7F1] border-[#F6D5D5]/50'
+                      }`}
+                    >
+                      {cashPulse.delta >= 0 ? '+' : '-'}
+                      {formatRupiahShort(Math.abs(cashPulse.delta))}
+                    </motion.div>
                   )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="font-semibold text-[11px] text-[#1D1A16] truncate leading-tight">
-                      {player.name}
-                    </span>
-                    {player.isBot && (
-                      <span className="px-1 py-px rounded bg-[#EFE9DD] text-[7.5px] font-semibold tracking-wider text-[#5C5349] uppercase shrink-0">
-                        AI
+                </AnimatePresence>
+
+                <button
+                  type="button"
+                  data-player-card={player.id}
+                  onClick={() =>
+                    !player.bankrupt && setExpandedPlayerId(isExpanded ? null : player.id)
+                  }
+                  className={`relative w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-left transition-all cursor-pointer overflow-hidden ${
+                    player.bankrupt
+                      ? 'bg-[#EAE4DA]/80 border border-[#1D1A16]/12 opacity-55 grayscale'
+                      : cashPulse
+                        ? `bg-[#FAF7F1] border ${cashRingClass}`
+                        : justReceivedDeed
+                          ? 'bg-[#FAF7F1] border border-[#C5A467] ring-2 ring-[#C5A467]/85 shadow-[0_0_24px_-4px_rgba(197,164,103,0.75)] scale-[1.02]'
+                          : isCurrent
+                            ? 'bg-[#FAF7F1] border border-[#B08D57] shadow-[0_6px_18px_-6px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/40'
+                            : 'atelier-pill'
+                  }`}
+                >
+                  {/* Thin vertical silk ribbon marker */}
+                  <span
+                    className="absolute left-0 top-0 bottom-0 w-1"
+                    style={{ backgroundColor: player.color }}
+                  />
+                  <div
+                    className="relative w-6.5 h-6.5 rounded-lg flex items-center justify-center text-[#FAF7F1] shrink-0 ml-0.5"
+                    style={{ backgroundColor: player.color }}
+                  >
+                    <TokenIcon tokenId={player.tokenId} className="w-3.5 h-3.5" />
+                    {richestPlayerId === player.id && (
+                      <span className="absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-[#C5A467] border border-[#FAF7F1] flex items-center justify-center text-[#1D1A16]">
+                        <Crown className="w-2 h-2" strokeWidth={2.2} />
                       </span>
                     )}
-                    {player.inJail && !player.bankrupt && (
-                      <Lock className="w-2.5 h-2.5 text-[#B86435] shrink-0" />
-                    )}
-                    {player.bankrupt && <Skull className="w-2.5 h-2.5 text-[#8F2D2D] shrink-0" />}
                   </div>
-                  <div className="flex items-center justify-between gap-1 mt-0.5">
-                    <span className="font-mono-num font-semibold text-[10.5px] text-[#1F3A2E] whitespace-nowrap">
-                      {formatRupiahShort(player.cash)}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-medium text-[#6E655B] whitespace-nowrap">
-                      {ownedCountForPlayer} kota
-                      {justReceivedDeed && (
-                        <span
-                          className="px-1 py-px rounded text-[8.5px] font-bold text-[#FAF7F1] animate-bounce"
-                          style={{ backgroundColor: player.color }}
-                        >
-                          +1
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-1">
+                      <span className="font-semibold text-[11px] text-[#1D1A16] truncate leading-tight">
+                        {player.name}
+                      </span>
+                      {player.isBot && (
+                        <span className="px-1 py-px rounded bg-[#EFE9DD] text-[7.5px] font-semibold tracking-wider text-[#5C5349] uppercase shrink-0">
+                          AI
                         </span>
                       )}
-                    </span>
+                      {player.inJail && !player.bankrupt && (
+                        <Lock className="w-2.5 h-2.5 text-[#B86435] shrink-0" />
+                      )}
+                      {player.bankrupt && <Skull className="w-2.5 h-2.5 text-[#8F2D2D] shrink-0" />}
+                    </div>
+                    <div className="flex items-center justify-between gap-1 mt-0.5">
+                      <AnimatedRupiah
+                        value={shownCash}
+                        compact
+                        className="font-mono-num font-semibold text-[10.5px] text-[#1F3A2E] whitespace-nowrap"
+                      />
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-medium text-[#6E655B] whitespace-nowrap">
+                        {ownedCountForPlayer} kota
+                        {justReceivedDeed && (
+                          <span
+                            className="px-1 py-px rounded text-[8.5px] font-bold text-[#FAF7F1] animate-bounce"
+                            style={{ backgroundColor: player.color }}
+                          >
+                            +1
+                          </span>
+                        )}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              </button>
+                </button>
+              </div>
             );
           })}
         </div>
@@ -443,24 +485,59 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             const tileName = BOARD_TILES[shownPos]?.shortName ?? 'MULAI';
             const isExpanded = expandedPlayerId === player.id;
             const justReceivedDeed = recentDeedOwnerId === player.id;
+            const shownCash = displayCash[player.id] ?? player.cash;
+            const cashPulse = playerCashPulses[player.id];
+            const cashRingClass = cashPulse
+              ? cashPulse.delta >= 0
+                ? 'bg-[#FAF7F1] border border-[#15803D]/60 ring-2 ring-[#15803D]/65 shadow-[0_0_24px_-4px_rgba(21,128,61,0.55)]'
+                : 'bg-[#FAF7F1] border border-[#B91C1C]/55 ring-2 ring-[#B91C1C]/60 shadow-[0_0_24px_-4px_rgba(185,28,28,0.5)]'
+              : '';
 
             return (
-              <motion.div
-                key={player.id}
-                layout
-                data-player-card={player.id}
-                animate={justReceivedDeed ? { scale: [1, 1.045, 1] } : { scale: 1 }}
-                transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-                className={`relative rounded-xl overflow-hidden transition-all ${
-                  player.bankrupt
-                    ? 'bg-[#EAE4DA]/80 border border-[#1D1A16]/10 opacity-55 grayscale'
-                    : justReceivedDeed
-                      ? 'bg-[#FAF7F1] border border-[#C5A467] ring-2 ring-[#C5A467]/85 shadow-[0_0_28px_-4px_rgba(197,164,103,0.8)]'
-                      : isCurrent
-                        ? 'bg-[#FAF7F1]/96 backdrop-blur-md border border-[#B08D57] shadow-[0_10px_28px_-8px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/35'
-                        : 'atelier-pill'
-                }`}
-              >
+              <div key={player.id} className="relative">
+                <AnimatePresence>
+                  {cashPulse && (
+                    <motion.div
+                      key={cashPulse.id}
+                      initial={{ opacity: 0, x: -8, y: cashPulse.delta >= 0 ? 6 : -6, scale: 0.84 }}
+                      animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: cashPulse.delta >= 0 ? -14 : 14, scale: 0.9 }}
+                      transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+                      className={`pointer-events-none absolute -top-2.5 right-2 z-30 px-2.5 py-0.5 rounded-full font-mono-num font-bold text-[11px] shadow-md border whitespace-nowrap ${
+                        cashPulse.delta >= 0
+                          ? 'bg-[#1F3A2E] text-[#E6F4EC] border-[#C5A467]/75'
+                          : 'bg-[#8F2D2D] text-[#FAF7F1] border-[#F6D5D5]/55'
+                      }`}
+                    >
+                      {cashPulse.delta >= 0 ? '+' : '-'}
+                      {formatRupiah(Math.abs(cashPulse.delta))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <motion.div
+                  layout
+                  data-player-card={player.id}
+                  animate={
+                    justReceivedDeed
+                      ? { scale: [1, 1.045, 1] }
+                      : cashPulse
+                        ? { scale: [1, cashPulse.delta >= 0 ? 1.03 : 0.985, 1] }
+                        : { scale: 1 }
+                  }
+                  transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                  className={`relative rounded-xl overflow-hidden transition-all ${
+                    player.bankrupt
+                      ? 'bg-[#EAE4DA]/80 border border-[#1D1A16]/10 opacity-55 grayscale'
+                      : cashPulse
+                        ? cashRingClass
+                        : justReceivedDeed
+                          ? 'bg-[#FAF7F1] border border-[#C5A467] ring-2 ring-[#C5A467]/85 shadow-[0_0_28px_-4px_rgba(197,164,103,0.8)]'
+                          : isCurrent
+                            ? 'bg-[#FAF7F1]/96 backdrop-blur-md border border-[#B08D57] shadow-[0_10px_28px_-8px_rgba(29,24,18,0.22)] ring-1 ring-[#C5A467]/35'
+                            : 'atelier-pill'
+                  }`}
+                >
                 {/* Thin player silk ribbon on left edge */}
                 <span
                   className="absolute left-0 top-0 bottom-0 w-1"
@@ -510,7 +587,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
                     <div className="flex items-center justify-between gap-2 mt-0.5">
                       <AnimatedRupiah
-                        value={player.cash}
+                        value={shownCash}
                         className="font-mono-num font-semibold text-[11.5px] text-[#1F3A2E] whitespace-nowrap"
                       />
                       <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#6E655B] whitespace-nowrap">
@@ -610,6 +687,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   )}
                 </AnimatePresence>
               </motion.div>
+              </div>
             );
           })}
         </div>
