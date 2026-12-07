@@ -846,8 +846,8 @@ export function createBanknoteTexture(
   // GIANT ultra-legible nominal right in the center!
   const isLong = pal.label.length >= 6;
   ctx.fillStyle = pal.ink;
-  ctx.font = `900 ${isLong ? 62 : 76}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
-  ctx.fillText(pal.label, w / 2, h / 2 + 24);
+  ctx.font = `900 ${isLong ? 68 : 88}px "JetBrains Mono", "Plus Jakarta Sans", monospace`;
+  ctx.fillText(pal.label, w / 2, h / 2 + 22);
 
   // Crisp white corner badges on the left & right accent panels
   ctx.fillStyle = '#FAF6EE';
@@ -872,47 +872,89 @@ export function createBanknoteTexture(
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
 }
 
-/** Engraved Walnut & Brass Player Cash Plaque Texture mounted on each Tabletop Tray */
+/** Realistic Striated Multi-Sheet Paper Edge Texture for Thick 3D Gepokan Bundles */
+export function createBanknoteSideTexture(
+  denom: BanknoteDenom,
+  maxAnisotropy = 8
+): THREE.CanvasTexture {
+  const w = 256;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const pal = BANKNOTE_PALETTE[denom];
+
+  // Warm cream cotton paper-stack base
+  ctx.fillStyle = '#F2EBE0';
+  ctx.fillRect(0, 0, w, h);
+
+  // Individual stacked paper sheet striations
+  for (let y = 0; y < h; y += 4) {
+    ctx.fillStyle = y % 8 === 0 ? 'rgba(62, 46, 34, 0.24)' : 'rgba(255, 252, 245, 0.55)';
+    ctx.fillRect(0, y, w, 1.5);
+  }
+
+  // Subtle colored edge tint along left & right ends matching bill face
+  ctx.fillStyle = `${pal.accent}55`;
+  ctx.fillRect(0, 0, 34, h);
+  ctx.fillRect(w - 34, 0, 34, h);
+
+  return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
+}
+
+/** Engraved Walnut & Brass VIP Player Cash Easel Plaque Texture */
 export function createCashTrayLabelTexture(
   playerName: string,
   cashFormatted: string,
   colorHex: string,
   bankrupt: boolean,
+  isRichest = false,
   maxAnisotropy = 8
 ): THREE.CanvasTexture {
   const w = 512;
-  const h = 104;
+  const h = 136;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  // Dark stitched espresso leather plaque
-  ctx.fillStyle = bankrupt ? '#2C2623' : '#211812';
+  // Rich espresso leather / brushed dark walnut plaque
+  ctx.fillStyle = bankrupt ? '#2C2623' : '#1E1510';
   ctx.fillRect(0, 0, w, h);
 
-  // Satin brass hairline inset border
-  ctx.strokeStyle = bankrupt ? '#6E635B' : '#C8A664';
-  ctx.lineWidth = 4;
+  // Double satin-brass luxury bevel frame
+  ctx.strokeStyle = bankrupt ? '#6E635B' : isRichest ? '#F2D488' : '#C8A664';
+  ctx.lineWidth = isRichest ? 6 : 4;
   ctx.strokeRect(5, 5, w - 10, h - 10);
+  ctx.strokeStyle = 'rgba(200, 166, 100, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(13, 13, w - 26, h - 26);
 
-  // Colored player silk badge
+  // Colored player silk ribbon bar on left
   ctx.fillStyle = bankrupt ? '#736862' : colorHex;
-  ctx.fillRect(16, 18, 14, h - 36);
+  ctx.fillRect(20, 20, 16, h - 40);
 
-  // Player Name
+  // Top row: Player Name (+ optional Sultan crown tag)
   ctx.fillStyle = bankrupt ? '#A69D95' : '#FAF6EE';
   ctx.font = '700 32px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const cleanName = playerName.length > 12 ? `${playerName.slice(0, 11)}…` : playerName;
-  ctx.fillText(cleanName.toUpperCase(), 42, h / 2);
+  const cleanName = playerName.length > 13 ? `${playerName.slice(0, 12)}…` : playerName;
+  ctx.fillText(cleanName.toUpperCase(), 50, 46);
 
-  // Live Rupiah Balance on right (bigger & brighter!)
-  ctx.fillStyle = bankrupt ? '#C47E7E' : '#F3DC9F';
-  ctx.font = '800 36px "JetBrains Mono", monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText(bankrupt ? 'BANGKRUT' : cashFormatted, w - 22, h / 2);
+  if (isRichest && !bankrupt) {
+    ctx.fillStyle = '#E8C56E';
+    ctx.font = '800 22px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('★ SULTAN', w - 26, 46);
+  }
+
+  // Bottom row: HUGE bright champagne-gold Rupiah Balance!
+  ctx.fillStyle = bankrupt ? '#C47E7E' : '#F6DF9C';
+  ctx.font = '900 46px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(bankrupt ? 'BANGKRUT' : cashFormatted, 50, 96);
 
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
 }

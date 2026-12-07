@@ -23,6 +23,7 @@ import {
 } from '../scene/modelLoader';
 import {
   BanknoteDenom,
+  createBanknoteSideTexture,
   createBanknoteTexture,
   createBoardCenterTexture,
   createCardDeckTexture,
@@ -32,7 +33,7 @@ import {
   createWoodTableTexture,
   getDieTopRotation,
 } from '../scene/boardTextures';
-import { formatRupiahShort } from '../utils/format';
+import { formatRupiah } from '../utils/format';
 
 export type CameraMode = 'iso' | 'follow' | 'top';
 
@@ -523,45 +524,68 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
 
     const BANKNOTE_DENOMS: BanknoteDenom[] = [5_000_000, 1_000_000, 500_000, 100_000];
     const banknoteTextures = new Map<BanknoteDenom, THREE.CanvasTexture>();
+    const banknoteSideTextures = new Map<BanknoteDenom, THREE.CanvasTexture>();
     const banknoteMaterials = new Map<BanknoteDenom, THREE.MeshStandardMaterial[]>();
-    const billEdgeMat = new THREE.MeshStandardMaterial({
-      color: 0xece4d6,
-      roughness: 0.72,
-      metalness: 0.02,
-    });
     for (const denom of BANKNOTE_DENOMS) {
       const tex = createBanknoteTexture(denom, maxAniso);
+      const sideTex = createBanknoteSideTexture(denom, maxAniso);
       banknoteTextures.set(denom, tex);
+      banknoteSideTextures.set(denom, sideTex);
       const faceMat = new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.56,
-        metalness: 0.04,
+        roughness: 0.52,
+        metalness: 0.05,
       });
-      banknoteMaterials.set(denom, [
-        billEdgeMat,
-        billEdgeMat,
-        faceMat,
-        faceMat,
-        billEdgeMat,
-        billEdgeMat,
-      ]);
+      const sideMat = new THREE.MeshStandardMaterial({
+        map: sideTex,
+        roughness: 0.68,
+        metalness: 0.02,
+      });
+      banknoteMaterials.set(denom, [sideMat, sideMat, faceMat, faceMat, sideMat, sideMat]);
     }
 
-    const billGeom = new THREE.BoxGeometry(1.62, 0.036, 0.86);
-    const trayBaseGeom = new THREE.BoxGeometry(3.86, 0.085, 3.06);
-    const trayRimGeom = new THREE.BoxGeometry(3.96, 0.065, 3.16);
-    const labelPlaqueGeom = new THREE.BoxGeometry(3.62, 0.028, 0.56);
-    const strapGeom = new THREE.BoxGeometry(0.14, 1, 0.89);
+    // Hefty Gepokan (Brick-Thick Bundle) + Thin Single Bill + Sculpted 24K Gold Bullion + Gold Coins!
+    const bundleGeom = new THREE.BoxGeometry(1.74, 0.19, 0.92);
+    const billGeom = new THREE.BoxGeometry(1.74, 0.055, 0.92);
+    const trayBaseGeom = new THREE.BoxGeometry(4.12, 0.095, 3.68);
+    const trayRimGeom = new THREE.BoxGeometry(4.24, 0.075, 3.8);
+    const labelPlaqueGeom = new THREE.BoxGeometry(3.86, 0.045, 0.84);
+    const strapGeom = new THREE.BoxGeometry(0.16, 1, 0.955);
+
+    // Sculpted trapezoidal 24K Gold Bullion Ingot (Sultan Wealth Bar!)
+    const ingotShape = new THREE.Shape();
+    ingotShape.moveTo(-0.48, 0);
+    ingotShape.lineTo(0.48, 0);
+    ingotShape.lineTo(0.36, 0.24);
+    ingotShape.lineTo(-0.36, 0.24);
+    ingotShape.closePath();
+    const goldIngotGeom = new THREE.ExtrudeGeometry(ingotShape, {
+      depth: 0.42,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.025,
+      bevelSegments: 2,
+    });
+    goldIngotGeom.translate(0, 0, -0.21);
+
+    const goldCoinGeom = new THREE.CylinderGeometry(0.17, 0.17, 0.042, 20);
 
     const trayLeatherMat = new THREE.MeshStandardMaterial({
-      color: 0x261b15,
+      color: 0x221711,
       roughness: 0.72,
       metalness: 0.06,
     });
     const strapBrassMat = new THREE.MeshStandardMaterial({
-      color: 0xc8a664,
-      roughness: 0.28,
-      metalness: 0.78,
+      color: 0xd4b16a,
+      roughness: 0.24,
+      metalness: 0.84,
+    });
+    const goldBullionMat = new THREE.MeshStandardMaterial({
+      color: 0xe6be5c,
+      emissive: 0x6b4b0e,
+      emissiveIntensity: 0.12,
+      roughness: 0.18,
+      metalness: 0.94,
     });
 
     interface CashTrayEntry {
@@ -581,14 +605,14 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       totalPlayers: number
     ): { x: number; z: number; rotY: number } => {
       const isLeft = idx % 2 === 0;
-      const rotY = isLeft ? 0.07 : -0.07;
+      const rotY = isLeft ? 0.08 : -0.08;
       if (totalPlayers <= 2) {
-        return { x: isLeft ? -9.8 : 9.8, z: 2.55, rotY };
+        return { x: isLeft ? -10.05 : 10.05, z: 2.45, rotY };
       }
       const isNearRow = idx < 2;
       return {
-        x: isLeft ? (isNearRow ? -9.75 : -10.0) : isNearRow ? 9.75 : 10.0,
-        z: isNearRow ? 4.42 : 0.65,
+        x: isLeft ? (isNearRow ? -9.95 : -10.25) : isNearRow ? 9.95 : 10.25,
+        z: isNearRow ? 4.45 : 0.25,
         rotY,
       };
     };
@@ -625,10 +649,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     };
 
     const BAY_OFFSETS: Array<{ denom: BanknoteDenom; x: number; z: number }> = [
-      { denom: 5_000_000, x: -0.92, z: -0.16 },
-      { denom: 1_000_000, x: 0.92, z: -0.16 },
-      { denom: 500_000, x: -0.92, z: 0.86 },
-      { denom: 100_000, x: 0.92, z: 0.86 },
+      { denom: 5_000_000, x: -0.98, z: -0.32 },
+      { denom: 1_000_000, x: 0.98, z: -0.32 },
+      { denom: 500_000, x: -0.98, z: 0.74 },
+      { denom: 100_000, x: 0.98, z: 0.74 },
     ];
 
     const syncCashTrays = (st: GameState | null) => {
@@ -651,10 +675,23 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       const activePlayerId = st.players[st.currentPlayerIndex]?.id;
       const cashOverrides = displayCashRef.current;
 
+      // Identify the richest active player (#1 Sultan!) for golden highlight
+      let richestId: string | null = null;
+      let maxCashVal = -1;
+      for (const p of st.players) {
+        if (p.bankrupt) continue;
+        const c = cashOverrides[p.id] ?? p.cash;
+        if (c > maxCashVal) {
+          maxCashVal = c;
+          richestId = p.id;
+        }
+      }
+
       st.players.forEach((player, idx) => {
         const tf = getPlayerTrayTransform(idx, st.players.length);
         const liveCash = player.bankrupt ? 0 : (cashOverrides[player.id] ?? player.cash);
         const isCurrent = !player.bankrupt && player.id === activePlayerId;
+        const isRichest = !player.bankrupt && player.id === richestId && maxCashVal > 0;
 
         let entry = cashTrayMap.get(player.id);
         if (!entry) {
@@ -689,11 +726,14 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             rimMat,
             rimMat,
           ]);
-          labelMesh.position.set(0, 0.104, -1.16);
+          // Angled VIP Brass Easel Nameplate lifted cleanly above even towering Sultan gepokan stacks!
+          labelMesh.position.set(0, 0.52, -1.54);
+          labelMesh.rotation.x = 0.56;
+          labelMesh.castShadow = true;
           labelMesh.receiveShadow = true;
 
           const billsGroup = new THREE.Group();
-          billsGroup.position.y = 0.092;
+          billsGroup.position.y = 0.095;
 
           root.add(rimMesh, baseMesh, labelMesh, billsGroup);
           cashTraysGroup.add(root);
@@ -713,18 +753,19 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         entry.root.position.set(tf.x, TABLE_SURFACE_Y, tf.z);
         entry.root.rotation.y = tf.rotY;
         entry.worldPos.set(tf.x, TABLE_SURFACE_Y + 0.38, tf.z);
-        entry.rimMat.emissiveIntensity = isCurrent ? 0.34 : 0.05;
+        entry.rimMat.emissiveIntensity = isCurrent ? 0.42 : isRichest ? 0.22 : 0.06;
 
-        const key = `${player.name}_${liveCash}_${player.color}_${player.bankrupt ? 1 : 0}`;
+        const key = `${player.name}_${liveCash}_${player.color}_${player.bankrupt ? 1 : 0}_${isRichest ? 1 : 0}`;
         if (entry.cacheKey !== key) {
           entry.cacheKey = key;
 
           const oldTex = entry.labelTex;
           const nextTex = createCashTrayLabelTexture(
             player.name,
-            formatRupiahShort(liveCash),
+            formatRupiah(liveCash),
             player.color,
             player.bankrupt,
+            isRichest,
             maxAniso
           );
           entry.labelTex = nextTex;
@@ -739,27 +780,70 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
               const count = counts[bay.denom];
               if (count <= 0) continue;
               const mats = banknoteMaterials.get(bay.denom)!;
-              for (let b = 0; b < count; b++) {
-                const bill = new THREE.Mesh(billGeom, mats);
-                const seed = idx * 31 + bay.denom / 100_000 + b * 17;
-                const jx = Math.sin(seed * 1.7) * 0.016;
-                const jz = Math.cos(seed * 2.3) * 0.014;
-                const jRot = Math.sin(seed * 3.1) * 0.032;
-                bill.position.set(bay.x + jx, 0.018 + b * 0.037, bay.z + jz);
-                bill.rotation.y = jRot;
-                bill.castShadow = true;
-                bill.receiveShadow = true;
-                entry.billsGroup.add(bill);
+
+              // Each bundle/gepokan is thick & substantial so wealthy players build towering 3D money fortresses!
+              const bundleCount =
+                bay.denom === 5_000_000
+                  ? Math.min(5, count)
+                  : bay.denom === 1_000_000
+                    ? Math.min(4, Math.ceil(count / 1.5))
+                    : Math.min(3, Math.ceil(count / 2));
+
+              let currentY = 0;
+              for (let b = 0; b < bundleCount; b++) {
+                const isThickBundle = count >= 2 || bay.denom >= 1_000_000;
+                const h = isThickBundle ? 0.19 : 0.055;
+                const mesh = new THREE.Mesh(isThickBundle ? bundleGeom : billGeom, mats);
+                const seed = idx * 31 + bay.denom / 100_000 + b * 19;
+                const jx = Math.sin(seed * 1.7) * 0.025;
+                const jz = Math.cos(seed * 2.3) * 0.02;
+                const jRot = Math.sin(seed * 3.1) * 0.045;
+                mesh.position.set(bay.x + jx, currentY + h / 2, bay.z + jz);
+                mesh.rotation.y = jRot;
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                entry.billsGroup.add(mesh);
+
+                if (isThickBundle) {
+                  // Satin-brass gepokan money clip on the left band (keeps center nominal 100% clear!)
+                  const strap = new THREE.Mesh(strapGeom, strapBrassMat);
+                  strap.scale.y = h + 0.012;
+                  strap.position.set(bay.x + jx - 0.58, currentY + h / 2, bay.z + jz);
+                  strap.rotation.y = jRot;
+                  strap.castShadow = true;
+                  entry.billsGroup.add(strap);
+                }
+                currentY += h + 0.004;
               }
-              if (count >= 3) {
-                const stackH = count * 0.037 + 0.008;
-                // Sleek side brass money-clip so the GIANT center nominal stays 100% unobstructed!
-                const strap = new THREE.Mesh(strapGeom, strapBrassMat);
-                strap.scale.y = stackH;
-                strap.position.set(bay.x - 0.54, stackH / 2, bay.z);
-                strap.castShadow = true;
-                entry.billsGroup.add(strap);
-              }
+            }
+
+            // Solid 24K Gold Bullion Pyramid along the front rim (1 gleaming ingot per Rp 5 Jt, up to 6!)
+            const ingotCount = Math.min(6, Math.floor(liveCash / 5_000_000));
+            const ingotSlots: Array<{ x: number; y: number; z: number; rotY: number }> = [
+              { x: -1.12, y: 0, z: 1.48, rotY: 0.04 },
+              { x: 0.0, y: 0, z: 1.48, rotY: -0.02 },
+              { x: 1.12, y: 0, z: 1.48, rotY: -0.05 },
+              { x: -0.56, y: 0.25, z: 1.48, rotY: 0.03 },
+              { x: 0.56, y: 0.25, z: 1.48, rotY: -0.03 },
+              { x: 0.0, y: 0.5, z: 1.48, rotY: 0.01 },
+            ];
+            for (let g = 0; g < ingotCount; g++) {
+              const slot = ingotSlots[g];
+              const ingot = new THREE.Mesh(goldIngotGeom, goldBullionMat);
+              ingot.position.set(slot.x, slot.y, slot.z);
+              ingot.rotation.y = slot.rotY;
+              ingot.castShadow = true;
+              ingot.receiveShadow = true;
+              entry.billsGroup.add(ingot);
+            }
+
+            // Gleaming Stacked Gold Coins on the front-right corner for small change (< Rp 5 Jt or bonus shine)
+            const coinStackHeight = Math.min(8, Math.max(2, Math.floor((liveCash % 5_000_000) / 450_000) + 2));
+            for (let c = 0; c < coinStackHeight; c++) {
+              const coin = new THREE.Mesh(goldCoinGeom, goldBullionMat);
+              coin.position.set(1.74, 0.021 + c * 0.044, 1.48);
+              coin.castShadow = true;
+              entry.billsGroup.add(coin);
             }
           }
         }
@@ -1718,10 +1802,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           desiredTarget.set(px * 0.55, 0.2, pz * 0.55);
           desiredCamPos.set(px * 0.65, 10.6 * followScale, pz * 0.65 + 10.8 * followScale);
         } else {
-          const isoY = 15.5 * (1 + (portraitScale - 1) * 1.18);
-          const isoZ = 16.0 * (1 + (portraitScale - 1) * 0.58);
+          const isoY = 16.2 * (1 + (portraitScale - 1) * 1.18);
+          const isoZ = 17.0 * (1 + (portraitScale - 1) * 0.58);
           desiredCamPos.set(0, isoY, isoZ);
-          desiredTarget.set(0, 0, portraitScale > 1.2 ? 0.1 : 0.35);
+          desiredTarget.set(0, 0, portraitScale > 1.2 ? 0.1 : 0.4);
         }
         const lerpAmt = now < fastTransitionUntil ? 0.16 : 0.06;
         camera.position.lerp(desiredCamPos, lerpAmt);
@@ -1753,19 +1837,23 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       chanceDeckTex.dispose();
       for (const t of tileTextures.values()) t.dispose();
       for (const t of banknoteTextures.values()) t.dispose();
+      for (const t of banknoteSideTextures.values()) t.dispose();
       for (const entry of cashTrayMap.values()) {
         entry.labelTex?.dispose();
         entry.labelMat.dispose();
         entry.rimMat.dispose();
       }
+      bundleGeom.dispose();
       billGeom.dispose();
+      goldIngotGeom.dispose();
+      goldCoinGeom.dispose();
       trayBaseGeom.dispose();
       trayRimGeom.dispose();
       labelPlaqueGeom.dispose();
       strapGeom.dispose();
       trayLeatherMat.dispose();
       strapBrassMat.dispose();
-      billEdgeMat.dispose();
+      goldBullionMat.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
