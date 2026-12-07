@@ -1,7 +1,12 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Banknote, Crown, Gavel, Home, Lock, MapPin, Unlock, X } from 'lucide-react';
-import { BOARD_TILES, COLOR_GROUP_META } from '../../engine/boardData';
+import {
+  BOARD_TILES,
+  COLOR_GROUP_META,
+  STATION_TILE_IDS,
+  UTILITY_TILE_IDS,
+} from '../../engine/boardData';
 import {
   canBuildHouse,
   canMortgage,
@@ -43,6 +48,14 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
     ownership && tile.group && ownsFullGroup(state, ownership.ownerId, tile.group)
   );
   const rentMult = hasMonopoly ? 2 : 1;
+  const ownedStations =
+    ownership && tile.kind === 'station'
+      ? STATION_TILE_IDS.filter((id) => state.properties[id]?.ownerId === ownership.ownerId).length
+      : 0;
+  const ownedUtilities =
+    ownership && tile.kind === 'utility'
+      ? UTILITY_TILE_IDS.filter((id) => state.properties[id]?.ownerId === ownership.ownerId).length
+      : 0;
   const current = state.players[state.currentPlayerIndex];
   const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
 
@@ -235,22 +248,40 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
 
           {tile.kind === 'station' && (
             <div className="space-y-1.5 text-xs rounded-xl p-3.5 bg-[#F4EFE6]/70 border border-[#1D1A16]/10">
-              <div className="flex justify-between text-[#5C5349]">
-                <span>1 Transportasi</span>
-                <strong className="font-mono-num text-[#1D1A16]">{formatRupiah(250_000)}</strong>
-              </div>
-              <div className="flex justify-between text-[#5C5349]">
-                <span>2 Transportasi</span>
-                <strong className="font-mono-num text-[#1D1A16]">{formatRupiah(500_000)}</strong>
-              </div>
-              <div className="flex justify-between text-[#5C5349]">
-                <span>3 Transportasi</span>
-                <strong className="font-mono-num text-[#1D1A16]">{formatRupiah(1_000_000)}</strong>
-              </div>
-              <div className="flex justify-between text-[#1F3A2E]">
-                <span className="font-medium">4 Transportasi</span>
-                <strong className="font-mono-num">{formatRupiah(2_000_000)}</strong>
-              </div>
+              {owner && (
+                <div className="mb-1 px-2.5 py-1 rounded-lg bg-[#FAF7F1] border border-[#1D1A16]/10 text-[10.5px] text-[#5C5349] text-center">
+                  {ownership?.mortgaged ? (
+                    <span className="text-[#8F2D2D] font-semibold">
+                      Sedang dihipotek — bebas biaya sewa
+                    </span>
+                  ) : (
+                    <>
+                      <strong className="text-[#1D1A16]">{owner.name}</strong> memiliki{' '}
+                      <strong className="text-[#1F3A2E]">{ownedStations}/4 Transportasi</strong>
+                    </>
+                  )}
+                </div>
+              )}
+              {[1, 2, 3, 4].map((cnt) => {
+                const isActive = Boolean(owner && !ownership?.mortgaged && ownedStations === cnt);
+                return (
+                  <div
+                    key={cnt}
+                    className={`flex justify-between px-2 py-0.5 rounded-md ${
+                      isActive
+                        ? 'bg-[#E4EFE9] text-[#1F3A2E] font-semibold'
+                        : 'text-[#5C5349]'
+                    }`}
+                  >
+                    <span>{cnt} Transportasi</span>
+                    <strong
+                      className={`font-mono-num ${isActive ? 'text-[#1F3A2E]' : 'text-[#1D1A16]'}`}
+                    >
+                      {formatRupiah(250_000 * Math.pow(2, cnt - 1))}
+                    </strong>
+                  </div>
+                );
+              })}
               <div className="border-t border-[#1D1A16]/10 pt-2 flex justify-between text-[#6E655B]">
                 <span>Nilai Hipotek</span>
                 <strong className="font-mono-num text-[#1D1A16]">
@@ -262,8 +293,39 @@ export const PropertyModal: React.FC<PropertyModalProps> = ({
 
           {tile.kind === 'utility' && (
             <div className="space-y-1.5 text-xs rounded-xl p-3.5 bg-[#F4EFE6]/70 border border-[#1D1A16]/10 text-[#5C5349]">
-              <p>· 1 Utilitas: sewa 4× total dadu × Rp 10.000.</p>
-              <p>· 2 Utilitas (PLN &amp; PDAM): sewa 10× total dadu × Rp 10.000.</p>
+              {owner && (
+                <div className="mb-1 px-2.5 py-1 rounded-lg bg-[#FAF7F1] border border-[#1D1A16]/10 text-[10.5px] text-center">
+                  {ownership?.mortgaged ? (
+                    <span className="text-[#8F2D2D] font-semibold">
+                      Sedang dihipotek — bebas biaya sewa
+                    </span>
+                  ) : (
+                    <>
+                      <strong className="text-[#1D1A16]">{owner.name}</strong> memiliki{' '}
+                      <strong className="text-[#1F3A2E]">{ownedUtilities}/2 Utilitas</strong>
+                    </>
+                  )}
+                </div>
+              )}
+              {[
+                { cnt: 1, label: '1 Utilitas', desc: '4× total dadu × Rp 10.000' },
+                { cnt: 2, label: '2 Utilitas (PLN & PDAM)', desc: '10× total dadu × Rp 10.000' },
+              ].map((row) => {
+                const isActive = Boolean(owner && !ownership?.mortgaged && ownedUtilities === row.cnt);
+                return (
+                  <div
+                    key={row.cnt}
+                    className={`flex justify-between px-2 py-1 rounded-md ${
+                      isActive
+                        ? 'bg-[#E4EFE9] text-[#1F3A2E] font-semibold'
+                        : 'text-[#5C5349]'
+                    }`}
+                  >
+                    <span>{row.label}</span>
+                    <strong className="font-mono-num text-[11px]">{row.desc}</strong>
+                  </div>
+                );
+              })}
               <div className="border-t border-[#1D1A16]/10 pt-2 flex justify-between text-[#6E655B]">
                 <span>Nilai Hipotek</span>
                 <strong className="font-mono-num text-[#1D1A16]">
