@@ -1,16 +1,20 @@
-import { BOARD_TILES, GROUP_TILE_IDS, JAIL_BAIL_AMOUNT } from './boardData';
+import { BOARD_TILES, GROUP_TILE_IDS, JAIL_BAIL_AMOUNT, STATION_TILE_IDS } from './boardData';
 import {
   canBuildHouse,
   canMortgage,
   canSellHouse,
   canUnmortgage,
+  getActivePlayers,
   getCurrentPlayer,
+  getEffectiveHouseCost,
+  getEligibleRevitalizeTiles,
   getPlayerById,
   getPlayerProperties,
   getUnmortgageCost,
+  getUnownedPurchasableTiles,
   ownsFullGroup,
 } from './rules';
-import { GameAction, GameState, TileData } from './types';
+import { CardResolutionPayload, ColorGroup, GameAction, GameState, TileData } from './types';
 
 function estimatePropertyValue(state: GameState, playerId: string, tile: TileData): number {
   const base = tile.price ?? 0;
@@ -83,7 +87,7 @@ export function getNextBotAction(state: GameState): GameAction | null {
     const tile = BOARD_TILES[auction.tileId];
     const nextBid =
       auction.highestBidderId === null
-        ? auction.minIncrement
+        ? Math.max(auction.minIncrement, auction.startingBid ?? 0)
         : auction.currentBid + auction.minIncrement;
     const valuation = estimatePropertyValue(state, bidder.id, tile);
     const maxSafeBid = Math.min(
@@ -97,11 +101,80 @@ export function getNextBotAction(state: GameState): GameAction | null {
     return { type: 'AUCTION_PASS', playerId: bidder.id };
   }
 
+  // 2b. Pending landing decision (Voucher Bebas Sewa / Akuisisi Paksa)
+  if (state.phase === 'LANDING_DECISION' && state.pendingLandingDecision) {
+    const dec = state.pendingLandingDecision;
+    const player = getPlayerById(state, dec.playerId);
+    if (!player?.isBot) return null;
+    const tile = BOARD_TILES[dec.tileId];
+    const valuation = estimatePropertyValue(state, player.id, tile);
+    if (
+      dec.canUseHostileTakeover &&
+      player.cash - dec.takeoverPrice >= 1_500_000 &&
+      (valuation > (tile.price ?? 0) || (tile.price ?? 0) >= 2_400_000)
+    ) {
+      return { type: 'RESOLVE_LANDING_DECISION', playerId: player.id, decision: 'use_hostile_takeover' };
+    }
+    if (
+      dec.canUseRentWaiver &&
+      (dec.rentAmount >= 400_000 || dec.rentAmount >= player.cash * 0.25)
+    ) {
+      return { type: 'RESOLVE_LANDING_DECISION', playerId: player.id, decision: 'use_rent_waiver' };
+    }
+    return { type: 'RESOLVE_LANDING_DECISION', playerId: player.id, decision: 'pay_rent' };
+  }
+
   // 3. Pending card modal
   if (state.phase === 'CARD_MODAL' && state.pendingCard) {
     const player = getPlayerById(state, state.pendingCard.playerId);
     if (player?.isBot) {
-      return { type: 'RESOLVE_CARD', playerId: player.id };
+      const effect = state.pendingCard.card.effect;
+      let payload: CardResolutionPayload | undefined;
+
+      if (effect.type === 'choice_investor') {
+        const unowned = getUnownedPurchasableTiles(state);
+        const affordableBest = unowned
+          .filter((t) => (t.price ?? 0) <= player.cash - 1_200_000)
+          .sort(
+            (a, b) =>
+              estimatePropertyValue(state, player.id, b) - estimatePropertyValue(state, player.id, a)
+          )[0];
+        payload = affordableBest ? { option: 'B', tileId: affordableBest.id } : { option: 'A' };
+      } else if (effect.type === 'choice_flight') {
+        const unownedStation = STATION_TILE_IDS.find((id) => !state.properties[id]);
+        payload =
+          unownedStation !== undefined && player.cash >= 2_800_000
+            ? { option: 'A', tileId: unownedStation }
+            : { option: 'B' };
+      } else if (effect.type === 'choice_revitalize') {
+        const eligible = getEligibleRevitalizeTiles(state, player.id);
+        if (eligible.length > 0) {
+          eligible.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+          payload = { option: 'A', tileId: eligible[0].id };
+        } else {
+          payload = { option: 'B' };
+        }
+      } else if (effect.type === 'choice_audit_donation') {
+        const othersCount = getActivePlayers(state).filter((p) => p.id !== player.id).length;
+        const taxCost = Math.round(player.cash * (effect.taxPercent / 100));
+        const donateCost = othersCount * effect.donationPerPlayer;
+        payload = { option: donateCost < taxCost && othersCount > 0 ? 'B' : 'A' };
+      } else if (effect.type === 'board_event' && effect.requiresGroupPick) {
+        const groups = Object.keys(GROUP_TILE_IDS) as ColorGroup[];
+        groups.sort((a, b) => {
+          const countA = GROUP_TILE_IDS[a].filter((id) => state.properties[id]?.ownerId === player.id).length;
+          const countB = GROUP_TILE_IDS[b].filter((id) => state.properties[id]?.ownerId === player.id).length;
+          return countB - countA;
+        });
+        payload = { colorGroup: groups[0] ?? 'green' };
+      } else if (effect.type === 'swap_position') {
+        const others = getActivePlayers(state).filter((p) => p.id !== player.id);
+        payload = others.length > 0 ? { targetPlayerId: others[0].id } : undefined;
+      } else if (effect.type === 'choice_bpn_dispute') {
+        payload = { option: player.cash >= effect.adminFee + 2_000_000 ? 'A' : 'B' };
+      }
+
+      return { type: 'RESOLVE_CARD', playerId: player.id, payload };
     }
     return null;
   }
@@ -144,6 +217,24 @@ export function getNextBotAction(state: GameState): GameAction | null {
   if (!current || !current.isBot || current.bankrupt) return null;
 
   if (state.phase === 'WAITING_ROLL') {
+    const hasSubsidy = (current.powerCards ?? []).includes('kpr_subsidy');
+    // If bot just landed on own property on a double roll, consider building before rolling again
+    if (
+      state.buildableTileIdThisTurn !== null &&
+      canBuildHouse(state, current.id, state.buildableTileIdThisTurn, hasSubsidy).allowed
+    ) {
+      const tile = BOARD_TILES[state.buildableTileIdThisTurn];
+      const cost = getEffectiveHouseCost(state, current.id, tile, hasSubsidy);
+      if (current.cash - cost >= 2_500_000) {
+        return {
+          type: 'BUILD_HOUSE',
+          playerId: current.id,
+          tileId: state.buildableTileIdThisTurn,
+          useSubsidy: hasSubsidy,
+        };
+      }
+    }
+
     if (current.inJail) {
       if (current.jailFreeCards.length > 0) {
         return { type: 'USE_JAIL_FREE_CARD', playerId: current.id };
@@ -151,6 +242,19 @@ export function getNextBotAction(state: GameState): GameAction | null {
       const ownedCount = Object.keys(state.properties).length;
       if (ownedCount < 20 && current.cash >= JAIL_BAIL_AMOUNT + 2_000_000) {
         return { type: 'PAY_JAIL_BAIL', playerId: current.id };
+      }
+    } else if ((current.powerCards ?? []).includes('sacred_dice')) {
+      // Pick best step 1..6 (prefer unowned purchasable tile or own buildable property)
+      for (let s = 1; s <= 6; s++) {
+        const dest = (current.position + s) % 40;
+        const t = BOARD_TILES[dest];
+        const prop = state.properties[dest];
+        if (!prop && t.price && current.cash >= t.price + 1_200_000) {
+          return { type: 'USE_SACRED_DICE', playerId: current.id, steps: s };
+        }
+        if (prop && prop.ownerId === current.id && t.kind === 'property' && prop.houses < 5) {
+          return { type: 'USE_SACRED_DICE', playerId: current.id, steps: s };
+        }
       }
     }
     return { type: 'ROLL_DICE', playerId: current.id };
@@ -169,27 +273,40 @@ export function getNextBotAction(state: GameState): GameAction | null {
 
   if (state.phase === 'TURN_END') {
     const ownedIds = getPlayerProperties(state, current.id);
+    const hasSubsidy = (current.powerCards ?? []).includes('kpr_subsidy');
 
     // Unmortgage if cash buffer is healthy
     for (const tileId of ownedIds) {
       const tile = BOARD_TILES[tileId];
       if (
-        canUnmortgage(state, current.id, tileId).allowed &&
-        current.cash - getUnmortgageCost(tile) >= 3_500_000
+        canUnmortgage(state, current.id, tileId, hasSubsidy).allowed &&
+        current.cash - getUnmortgageCost(tile, hasSubsidy) >= 3_500_000
       ) {
-        return { type: 'UNMORTGAGE_PROPERTY', playerId: current.id, tileId };
+        return {
+          type: 'UNMORTGAGE_PROPERTY',
+          playerId: current.id,
+          tileId,
+          useSubsidy: hasSubsidy,
+        };
       }
     }
 
     // Build houses evenly if cash buffer is healthy
-    const buildable = ownedIds.filter((id) => canBuildHouse(state, current.id, id).allowed);
+    const buildable = ownedIds.filter((id) =>
+      canBuildHouse(state, current.id, id, hasSubsidy).allowed
+    );
     if (buildable.length > 0) {
       // Prefer higher-rent groups where we keep a safe cash reserve
       buildable.sort((a, b) => (BOARD_TILES[b].price ?? 0) - (BOARD_TILES[a].price ?? 0));
       for (const tileId of buildable) {
-        const houseCost = BOARD_TILES[tileId].houseCost ?? 0;
+        const houseCost = getEffectiveHouseCost(state, current.id, BOARD_TILES[tileId], hasSubsidy);
         if (current.cash - houseCost >= 2_800_000) {
-          return { type: 'BUILD_HOUSE', playerId: current.id, tileId };
+          return {
+            type: 'BUILD_HOUSE',
+            playerId: current.id,
+            tileId,
+            useSubsidy: hasSubsidy,
+          };
         }
       }
     }

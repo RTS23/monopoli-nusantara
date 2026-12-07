@@ -17,6 +17,7 @@ import { AuctionModal } from './components/Modals/AuctionModal';
 import { BuildPopoutModal } from './components/Modals/BuildPopoutModal';
 import { CardFlipModal } from './components/Modals/CardFlipModal';
 import { DebtModal } from './components/Modals/DebtModal';
+import { LandingDecisionModal } from './components/Modals/LandingDecisionModal';
 import { PropertyManagerModal } from './components/Modals/PropertyManagerModal';
 import { PropertyModal } from './components/Modals/PropertyModal';
 import { RulesModal } from './components/Modals/RulesModal';
@@ -1107,6 +1108,7 @@ export default function App() {
       showRulesModal ||
       (gameState &&
         (gameState.pendingCard ||
+          gameState.pendingLandingDecision ||
           gameState.auction ||
           gameState.debt ||
           gameState.pendingTrade ||
@@ -1119,6 +1121,12 @@ export default function App() {
   );
   const showCardModal = Boolean(
     gameState && !isAnimating && gameState.phase === 'CARD_MODAL' && gameState.pendingCard
+  );
+  const showLandingDecisionModal = Boolean(
+    gameState &&
+      !isAnimating &&
+      gameState.phase === 'LANDING_DECISION' &&
+      gameState.pendingLandingDecision
   );
   const showAuctionModal = Boolean(
     gameState && !isAnimating && gameState.phase === 'AUCTION' && gameState.auction
@@ -1213,7 +1221,11 @@ export default function App() {
             setFastMode((v) => !v);
           }}
           onDispatch={(action) => {
-            if (action.type === 'END_TURN' || action.type === 'ROLL_DICE') {
+            if (
+              action.type === 'END_TURN' ||
+              action.type === 'ROLL_DICE' ||
+              action.type === 'USE_SACRED_DICE'
+            ) {
               setBuildPopoutTileId(null);
             }
             if (action.type === 'END_TURN') soundEngine.playUiClick();
@@ -1267,6 +1279,7 @@ export default function App() {
         currentPlayer.position === buildPopoutTileId &&
         !showPurchaseModal &&
         !showCardModal &&
+        !showLandingDecisionModal &&
         !showAuctionModal &&
         !showDebtModal && (
           <BuildPopoutModal
@@ -1301,6 +1314,7 @@ export default function App() {
 
       {gameState && currentPlayer && showCardModal && gameState.pendingCard && (
         <CardFlipModal
+          state={gameState}
           pendingCard={gameState.pendingCard}
           player={
             gameState.players.find((p) => p.id === gameState.pendingCard!.playerId) ?? currentPlayer
@@ -1309,9 +1323,21 @@ export default function App() {
             localPlayerIds.includes(gameState.pendingCard.playerId) &&
             !gameState.players.find((p) => p.id === gameState.pendingCard!.playerId)?.isBot
           }
-          onResolve={() =>
-            dispatchAction({ type: 'RESOLVE_CARD', playerId: gameState.pendingCard!.playerId })
+          onResolve={(payload) =>
+            dispatchAction({
+              type: 'RESOLVE_CARD',
+              playerId: gameState.pendingCard!.playerId,
+              payload,
+            })
           }
+        />
+      )}
+
+      {gameState && showLandingDecisionModal && (
+        <LandingDecisionModal
+          state={gameState}
+          localPlayerIds={localPlayerIds}
+          onDispatch={dispatchAction}
         />
       )}
 

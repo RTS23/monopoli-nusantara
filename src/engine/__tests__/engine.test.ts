@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { getNextBotAction } from '../aiBot';
-import { BOARD_TILES, JAIL_BAIL_AMOUNT, JAIL_TILE_ID } from '../boardData';
+import {
+  ALL_CARDS_BY_ID,
+  BOARD_TILES,
+  JAIL_BAIL_AMOUNT,
+  JAIL_TILE_ID,
+} from '../boardData';
 import { applyGameAction, createInitialGameState } from '../gameReducer';
 import {
   calculateRent,
@@ -167,13 +172,13 @@ describe('Monopoli Nusantara Game Engine', () => {
     expect(state.players[0].position).toBe(3);
     expect(canBuildHouse(state, 'p1', 3).allowed).toBe(false);
 
-    // 2) Land on own tile 3 again (NO monopoly needed!) -> OWN_PROPERTY_LANDED fires & can build ONCE per turn!
+    // 2) Land on own tile 3 again (NO monopoly needed!) -> OWN_PROPERTY_LANDED fires & can build ONCE per property per turn!
     for (let lvl = 1; lvl <= 5; lvl++) {
       // Simulate p1 landing on tile 3 from tile 0 on a fresh turn
       state.currentPlayerIndex = 0;
       state.players[0].position = 0;
       state.phase = 'WAITING_ROLL';
-      state.hasBuiltThisTurn = false;
+      state.builtTilesThisTurn = [];
       state.buildableTileIdThisTurn = null;
       state.purchasedTilesThisTurn = [];
 
@@ -186,9 +191,9 @@ describe('Monopoli Nusantara Game Engine', () => {
       // Build 1 level (R1..R4..Grand Hotel)
       state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 3 }).state;
       expect(state.properties[3].houses).toBe(lvl);
-      expect(state.hasBuiltThisTurn).toBe(true);
+      expect(state.builtTilesThisTurn).toContain(3);
 
-      // Immediately trying to build a 2nd time in the same turn MUST be blocked!
+      // Immediately trying to build a 2nd time on the SAME property in the same turn MUST be blocked!
       expect(canBuildHouse(state, 'p1', 3).allowed).toBe(false);
       expect(canBuildHouse(state, 'p1', 3).reason).toContain('Maksimal membangun 1 kali');
       const blocked = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 3 });
@@ -197,7 +202,7 @@ describe('Monopoli Nusantara Game Engine', () => {
     }
 
     // Max level reached (Grand Hotel) -> even on a fresh visit cannot build past 5
-    state.hasBuiltThisTurn = false;
+    state.builtTilesThisTurn = [];
     state.buildableTileIdThisTurn = 3;
     expect(canBuildHouse(state, 'p1', 3).allowed).toBe(false);
 
@@ -356,5 +361,143 @@ describe('Monopoli Nusantara Game Engine', () => {
     state = applyGameAction(state, { type: 'DECLARE_BANKRUPTCY', playerId: 'p3' }).state;
     expect(state.phase).toBe('GAME_OVER');
     expect(state.winnerTeamId).toBe('A');
+  });
+
+  it('allows building once per property across double rolls in the same turn (e.g., roll 12 -> build -> roll 10 -> build)', () => {
+    let state = createInitialGameState(makeTwoPlayers());
+    // p1 owns tile 13 (Solo) and tile 23 (Pontianak)
+    state.properties[13] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    state.properties[23] = { ownerId: 'p1', houses: 1, mortgaged: false };
+    state.players[0].position = 1; // Banda Aceh
+
+    // Roll 12 (6+6) -> lands on tile 13 (Solo) with extra roll pending!
+    const r1 = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [6, 6] });
+    state = r1.state;
+    expect(state.players[0].position).toBe(13);
+    expect(state.phase).toBe('WAITING_ROLL');
+    expect(r1.events.some((e) => e.type === 'OWN_PROPERTY_LANDED' && e.tileId === 13)).toBe(true);
+    expect(canBuildHouse(state, 'p1', 13).allowed).toBe(true);
+
+    // Build 1 house on tile 13
+    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 13 }).state;
+    expect(state.properties[13].houses).toBe(1);
+    expect(state.builtTilesThisTurn).toEqual([13]);
+    expect(canBuildHouse(state, 'p1', 13).allowed).toBe(false);
+
+    // Extra roll 10 (6+4) -> lands on tile 23 (Pontianak) -> MUST still be allowed to build 1 house on tile 23!
+    const r2 = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [6, 4] });
+    state = r2.state;
+    expect(state.players[0].position).toBe(23);
+    expect(r2.events.some((e) => e.type === 'OWN_PROPERTY_LANDED' && e.tileId === 23)).toBe(true);
+    expect(canBuildHouse(state, 'p1', 23).allowed).toBe(true);
+
+    state = applyGameAction(state, { type: 'BUILD_HOUSE', playerId: 'p1', tileId: 23 }).state;
+    expect(state.properties[23].houses).toBe(2);
+    expect(state.builtTilesThisTurn).toEqual([13, 23]);
+  });
+
+  it('executes creative cards: choice cards, power cards (rent waiver, hostile takeover, KPR subsidy, sacred dice), board events, and social/high-stakes cards', () => {
+    let state = createInitialGameState(makeTwoPlayers(), { cardDeckMode: 'creative' });
+
+    // 1) Choice card: Proposal Revitalisasi Kota -> free house on owned tile 3
+    state.properties[3] = { ownerId: 'p1', houses: 0, mortgaged: false };
+    state.phase = 'CARD_MODAL';
+    state.pendingCard = { deck: 'community', card: ALL_CARDS_BY_ID['du_c1'], playerId: 'p1' };
+    state = applyGameAction(state, {
+      type: 'RESOLVE_CARD',
+      playerId: 'p1',
+      payload: { option: 'A', tileId: 3 },
+    }).state;
+    expect(state.properties[3].houses).toBe(1);
+
+    // 2) Power cards: Sacred Dice moves exact steps + Voucher Bebas Sewa waives rent via LANDING_DECISION
+    state.properties[6] = { ownerId: 'p2', houses: 2, mortgaged: false }; // Palembang owned by p2
+    state.players[0].position = 2;
+    state.players[0].powerCards = ['sacred_dice', 'rent_waiver'];
+    state.phase = 'WAITING_ROLL';
+    const p1CashBefore = state.players[0].cash;
+    state = applyGameAction(state, { type: 'USE_SACRED_DICE', playerId: 'p1', steps: 4 }).state;
+    expect(state.players[0].position).toBe(6);
+    expect(state.phase).toBe('LANDING_DECISION');
+    expect(state.pendingLandingDecision?.canUseRentWaiver).toBe(true);
+
+    state = applyGameAction(state, {
+      type: 'RESOLVE_LANDING_DECISION',
+      playerId: 'p1',
+      decision: 'use_rent_waiver',
+    }).state;
+    expect(state.players[0].cash).toBe(p1CashBefore);
+    expect(state.players[0].powerCards).toEqual([]);
+    expect(state.phase).toBe('TURN_END');
+
+    // 3) Hostile Takeover on unbuilt opponent property
+    state.properties[8] = { ownerId: 'p2', houses: 0, mortgaged: false }; // Medan (price 1M -> takeover 1.5M)
+    state.players[0].position = 6;
+    state.players[0].powerCards = ['hostile_takeover'];
+    state.phase = 'WAITING_ROLL';
+    state = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p1', forcedDice: [1, 1] }).state;
+    expect(state.phase).toBe('LANDING_DECISION');
+    expect(state.pendingLandingDecision?.canUseHostileTakeover).toBe(true);
+    expect(state.pendingLandingDecision?.takeoverPrice).toBe(1_500_000);
+    state = applyGameAction(state, {
+      type: 'RESOLVE_LANDING_DECISION',
+      playerId: 'p1',
+      decision: 'use_hostile_takeover',
+    }).state;
+    expect(state.properties[8].ownerId).toBe('p1');
+
+    // 4) Board Event: Musim Mudik doubles station rent & Festival Wisata boosts group +50%
+    state.properties[5] = { ownerId: 'p2', houses: 0, mortgaged: false }; // 1 station = 250k
+    state.phase = 'CARD_MODAL';
+    state.pendingCard = { deck: 'community', card: ALL_CARDS_BY_ID['du_c4'], playerId: 'p1' };
+    state = applyGameAction(state, { type: 'RESOLVE_CARD', playerId: 'p1' }).state;
+    expect(state.activeBoardEvent?.kind).toBe('musim_mudik');
+    expect(calculateRent(state, 5, 7)).toBe(500_000); // 250k * 2
+
+    state.phase = 'CARD_MODAL';
+    state.pendingCard = { deck: 'chance', card: ALL_CARDS_BY_ID['ks_c6'], playerId: 'p1' };
+    state = applyGameAction(state, {
+      type: 'RESOLVE_CARD',
+      playerId: 'p1',
+      payload: { colorGroup: 'brown' },
+    }).state;
+    expect(state.activeBoardEvent?.kind).toBe('festival_wisata');
+    // Tile 3 (Padang, 1 house = 200k) -> +50% = 300k
+    expect(calculateRent(state, 3, 7)).toBe(300_000);
+
+    // 5) High-stakes: Startup Unicorn Dice (roll 6 -> +2.5M) & Swap Position
+    const cashPreStartup = state.players[0].cash;
+    state.phase = 'CARD_MODAL';
+    state.pendingCard = { deck: 'chance', card: ALL_CARDS_BY_ID['ks_c11'], playerId: 'p1' };
+    state = applyGameAction(state, {
+      type: 'RESOLVE_CARD',
+      playerId: 'p1',
+      payload: { diceRoll: 6 },
+    }).state;
+    expect(state.players[0].cash).toBe(cashPreStartup + 2_500_000);
+
+    state.players[0].position = 10;
+    state.players[1].position = 25;
+    state.phase = 'CARD_MODAL';
+    state.pendingCard = { deck: 'chance', card: ALL_CARDS_BY_ID['ks_c9'], playerId: 'p1' };
+    state = applyGameAction(state, {
+      type: 'RESOLVE_CARD',
+      playerId: 'p1',
+      payload: { targetPlayerId: 'p2' },
+    }).state;
+    expect(state.players[0].position).toBe(25);
+    expect(state.players[1].position).toBe(10);
+
+    // 6) Flash Auction starts at 50% of tile price
+    state.phase = 'CARD_MODAL';
+    state.pendingCard = { deck: 'chance', card: ALL_CARDS_BY_ID['ks_c10'], playerId: 'p1' };
+    state = applyGameAction(state, {
+      type: 'RESOLVE_CARD',
+      playerId: 'p1',
+      payload: { tileId: 39 }, // Jakarta SCBD (4M -> starts at 2M)
+    }).state;
+    expect(state.phase).toBe('AUCTION');
+    expect(state.auction?.tileId).toBe(39);
+    expect(state.auction?.startingBid).toBe(2_000_000);
   });
 });

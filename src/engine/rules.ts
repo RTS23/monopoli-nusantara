@@ -94,9 +94,61 @@ export function getBankBuildingsRemaining(state: GameState): { houses: number; h
   };
 }
 
-export function getUnmortgageCost(tile: TileData): number {
+export function getUnmortgageCost(tile: TileData, useSubsidy = false): number {
   const base = tile.mortgageValue ?? Math.round((tile.price ?? 0) / 2);
-  return Math.round(base * 1.1);
+  return useSubsidy ? base : Math.round(base * 1.1);
+}
+
+export function getEffectiveHouseCost(
+  state: GameState,
+  playerId: string,
+  tile: TileData,
+  useSubsidy = false
+): number {
+  let cost = tile.houseCost ?? 0;
+  if (state.activeBoardEvent?.kind === 'krisis_energi') {
+    cost = cost * 0.75;
+  }
+  const player = getPlayerById(state, playerId);
+  if (useSubsidy && (player?.powerCards ?? []).includes('kpr_subsidy')) {
+    cost = cost * 0.5;
+  }
+  return Math.round(cost / RUPIAH_UNIT) * RUPIAH_UNIT;
+}
+
+export function getHostileTakeoverPrice(state: GameState, tileId: number): number {
+  const tile = BOARD_TILES[tileId];
+  const prop = state.properties[tileId];
+  if (!tile || !tile.price) return 0;
+  const hasMonopoly = Boolean(tile.group && prop && ownsFullGroup(state, prop.ownerId, tile.group));
+  return Math.round((tile.price * (hasMonopoly ? 2 : 1.5)) / RUPIAH_UNIT) * RUPIAH_UNIT;
+}
+
+export function getUnownedPurchasableTiles(state: GameState): TileData[] {
+  return BOARD_TILES.filter((t) => isPurchasableTile(t) && !state.properties[t.id]);
+}
+
+export function getEligibleRevitalizeTiles(state: GameState, playerId: string): TileData[] {
+  const remaining = getBankBuildingsRemaining(state);
+  return getPlayerProperties(state, playerId)
+    .map((id) => BOARD_TILES[id])
+    .filter((tile) => {
+      if (!tile || tile.kind !== 'property') return false;
+      const prop = state.properties[tile.id];
+      if (!prop || prop.mortgaged || prop.houses >= 5) return false;
+      if (prop.houses === 4 && remaining.hotels <= 0) return false;
+      if (prop.houses < 4 && remaining.houses <= 0) return false;
+      return true;
+    });
+}
+
+export function getEligibleBpnDisputeTiles(state: GameState, playerId: string): TileData[] {
+  return getPlayerProperties(state, playerId)
+    .map((id) => BOARD_TILES[id])
+    .filter((tile) => {
+      const prop = state.properties[tile.id];
+      return Boolean(prop && !prop.mortgaged && prop.houses === 0);
+    });
 }
 
 export function calculateRent(
@@ -112,7 +164,14 @@ export function calculateRent(
   if (tile.kind === 'property' && tile.rents && tile.group) {
     const hasMonopoly = ownsFullGroup(state, prop.ownerId, tile.group);
     const baseRent = tile.rents[Math.min(prop.houses, 5)];
-    return hasMonopoly ? baseRent * 2 : baseRent;
+    let rent = hasMonopoly ? baseRent * 2 : baseRent;
+    if (
+      state.activeBoardEvent?.kind === 'festival_wisata' &&
+      state.activeBoardEvent.targetGroup === tile.group
+    ) {
+      rent = Math.round(rent * 1.5);
+    }
+    return rent;
   }
 
   if (tile.kind === 'station') {
@@ -120,10 +179,12 @@ export function calculateRent(
       (id) => state.properties[id]?.ownerId === prop.ownerId
     ).length;
     const baseRent = 250_000 * Math.pow(2, Math.max(0, ownedStations - 1));
-    return baseRent * (specialMultiplier ?? 1);
+    const eventMult = state.activeBoardEvent?.kind === 'musim_mudik' ? 2 : 1;
+    return baseRent * (specialMultiplier ?? 1) * eventMult;
   }
 
   if (tile.kind === 'utility') {
+    if (state.activeBoardEvent?.kind === 'krisis_energi') return 0;
     const ownedUtilities = UTILITY_TILE_IDS.filter(
       (id) => state.properties[id]?.ownerId === prop.ownerId
     ).length;
@@ -137,7 +198,8 @@ export function calculateRent(
 export function canBuildHouse(
   state: GameState,
   playerId: string,
-  tileId: number
+  tileId: number,
+  useSubsidy = false
 ): { allowed: boolean; reason?: string } {
   const player = getPlayerById(state, playerId);
   const tile = BOARD_TILES[tileId];
@@ -153,8 +215,11 @@ export function canBuildHouse(
   if (player.position !== tileId) {
     return { allowed: false, reason: 'Pion harus berdiri di kota ini untuk membangun.' };
   }
-  if (state.hasBuiltThisTurn) {
-    return { allowed: false, reason: 'Maksimal membangun 1 kali dalam satu giliran.' };
+  if ((state.builtTilesThisTurn ?? []).includes(tileId)) {
+    return {
+      allowed: false,
+      reason: 'Maksimal membangun 1 kali di properti ini dalam satu giliran.',
+    };
   }
   if (state.purchasedTilesThisTurn.includes(tileId)) {
     return {
@@ -183,7 +248,8 @@ export function canBuildHouse(
     return { allowed: false, reason: 'Stok Rumah di Bank sedang habis.' };
   }
 
-  if (player.cash < tile.houseCost) {
+  const effectiveCost = getEffectiveHouseCost(state, playerId, tile, useSubsidy);
+  if (player.cash < effectiveCost) {
     return { allowed: false, reason: 'Uang tunai tidak cukup untuk membangun.' };
   }
 
@@ -260,7 +326,8 @@ export function canMortgage(
 export function canUnmortgage(
   state: GameState,
   playerId: string,
-  tileId: number
+  tileId: number,
+  useSubsidy = false
 ): { allowed: boolean; reason?: string } {
   const player = getPlayerById(state, playerId);
   const tile = BOARD_TILES[tileId];
@@ -269,7 +336,8 @@ export function canUnmortgage(
   if (!player || player.bankrupt) return { allowed: false, reason: 'Pemain tidak aktif.' };
   if (!tile || !prop || prop.ownerId !== playerId) return { allowed: false, reason: 'Bukan milikmu.' };
   if (!prop.mortgaged) return { allowed: false, reason: 'Properti tidak sedang dihipotek.' };
-  const cost = getUnmortgageCost(tile);
+  const applySub = useSubsidy && (player.powerCards ?? []).includes('kpr_subsidy');
+  const cost = getUnmortgageCost(tile, applySub);
   if (player.cash < cost) return { allowed: false, reason: 'Uang tidak cukup untuk menebus hipotek.' };
   return { allowed: true };
 }
@@ -285,7 +353,8 @@ export function canPropertyBeTraded(state: GameState, tileId: number): boolean {
 /** Preview rent before & after upgrading a property by 1 sequential level (0->1->2->3->4->5) */
 export function getBuildUpgradePreview(
   state: GameState,
-  tileId: number
+  tileId: number,
+  useSubsidy = false
 ): { currentLevel: number; nextLevel: number; currentRent: number; nextRent: number; cost: number } | null {
   const tile = BOARD_TILES[tileId];
   const prop = state.properties[tileId];
@@ -295,13 +364,20 @@ export function getBuildUpgradePreview(
   const hasMonopoly = tile.group ? ownsFullGroup(state, prop.ownerId, tile.group) : false;
   const currentRent = calculateRent(state, tileId, 7);
   const nextLevel = prop.houses + 1;
-  const nextRent = hasMonopoly ? tile.rents[nextLevel] * 2 : tile.rents[nextLevel];
+  let nextRent = hasMonopoly ? tile.rents[nextLevel] * 2 : tile.rents[nextLevel];
+  if (
+    state.activeBoardEvent?.kind === 'festival_wisata' &&
+    state.activeBoardEvent.targetGroup === tile.group
+  ) {
+    nextRent = Math.round(nextRent * 1.5);
+  }
+  const cost = getEffectiveHouseCost(state, prop.ownerId, tile, useSubsidy);
   return {
     currentLevel: prop.houses,
     nextLevel,
     currentRent,
     nextRent,
-    cost: tile.houseCost,
+    cost,
   };
 }
 

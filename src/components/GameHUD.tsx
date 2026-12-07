@@ -23,12 +23,19 @@ import {
   ShieldAlert,
   SkipForward,
   Skull,
+  Sparkles,
   Volume2,
   VolumeX,
   X,
   Zap,
 } from 'lucide-react';
-import { BOARD_TILES, COLOR_GROUP_META, JAIL_BAIL_AMOUNT, TEAM_META } from '../engine/boardData';
+import {
+  BOARD_TILES,
+  COLOR_GROUP_META,
+  JAIL_BAIL_AMOUNT,
+  POWER_CARD_META,
+  TEAM_META,
+} from '../engine/boardData';
 import {
   calculateRent,
   canBuildHouse,
@@ -380,6 +387,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           })}
         </div>
 
+        {/* Mobile Active Board Event Strip */}
+        {state.activeBoardEvent && (
+          <div className="pointer-events-auto px-3 py-1 rounded-xl bg-[#2C241D]/92 border border-[#C5A467]/75 text-[#FAF7F1] text-[10.5px] flex items-center justify-between gap-2 shadow-sm">
+            <span className="flex items-center gap-1.5 truncate">
+              <Sparkles className="w-3 h-3 text-[#E6C98B] shrink-0" />
+              <strong className="text-[#E6C98B] shrink-0">{state.activeBoardEvent.title}:</strong>
+              <span className="truncate opacity-90">{state.activeBoardEvent.summary}</span>
+            </span>
+            <span className="font-mono-num text-[9.5px] px-1.5 py-0.5 rounded bg-[#FAF7F1]/12 text-[#E6C98B] shrink-0">
+              {state.activeBoardEvent.remainingTurns}t
+            </span>
+          </div>
+        )}
+
         {/* Mobile Floating Player Detail Popover */}
         <AnimatePresence>
           {expandedPlayer && (
@@ -684,10 +705,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         <div className="text-[#847A6E] italic">Belum memiliki properti</div>
                       )}
 
-                      {player.jailFreeCards.length > 0 && (
-                        <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E4E9F1] border border-[#23395D]/20 text-[#23395D] text-[9.5px] font-semibold">
-                          <KeyRound className="w-3 h-3" />
-                          Bebas Penjara ×{player.jailFreeCards.length}
+                      {(player.jailFreeCards.length > 0 || (player.powerCards?.length ?? 0) > 0) && (
+                        <div className="flex flex-wrap gap-1">
+                          {player.jailFreeCards.length > 0 && (
+                            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E4E9F1] border border-[#23395D]/20 text-[#23395D] text-[9.5px] font-semibold">
+                              <KeyRound className="w-3 h-3" />
+                              Bebas Penjara ×{player.jailFreeCards.length}
+                            </div>
+                          )}
+                          {Array.from(new Set(player.powerCards ?? [])).map((pc) => {
+                            const count = (player.powerCards ?? []).filter((c) => c === pc).length;
+                            const meta = POWER_CARD_META[pc];
+                            return (
+                              <div
+                                key={pc}
+                                title={meta.description}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[#FAF7F1] text-[9.5px] font-semibold"
+                                style={{ backgroundColor: meta.colorHex }}
+                              >
+                                <Sparkles className="w-2.5 h-2.5 text-[#E6C98B]" />
+                                {meta.shortName}
+                                {count > 1 ? ` ×${count}` : ''}
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
 
@@ -731,6 +772,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
             )}
           </div>
+
+          {state.activeBoardEvent && (
+            <div className="px-3.5 py-1 rounded-full bg-[#2C241D]/92 backdrop-blur-sm border border-[#C5A467]/75 text-[#FAF7F1] text-[11px] font-medium flex items-center gap-2 max-w-full lg:max-w-lg shadow-sm">
+              <Sparkles className="w-3.5 h-3.5 text-[#E6C98B] shrink-0" />
+              <span className="font-semibold text-[#E6C98B] shrink-0">
+                {state.activeBoardEvent.title}
+              </span>
+              <span className="opacity-40">·</span>
+              <span className="truncate opacity-90">{state.activeBoardEvent.summary}</span>
+              <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full bg-[#FAF7F1]/12 text-[#E6C98B] shrink-0">
+                {state.activeBoardEvent.remainingTurns} giliran
+              </span>
+            </div>
+          )}
 
           {latestLog && (
             <div className="px-4 py-1 rounded-full bg-[#FAF7F1]/88 backdrop-blur-sm border border-[#1D1A16]/10 text-[11px] font-medium text-[#5C5349] max-w-full lg:max-w-lg truncate">
@@ -971,6 +1026,37 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
+        {canControlCurrent &&
+          state.phase === 'WAITING_ROLL' &&
+          !current.inJail &&
+          (current.powerCards ?? []).includes('sacred_dice') && (
+            <div className="pointer-events-auto atelier-pill px-3 py-1.5 rounded-full border-[#C5A467]/75 bg-[#2C241D]/95 text-[#FAF7F1] flex items-center gap-2 flex-wrap justify-center">
+              <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[#E6C98B] uppercase tracking-wider">
+                <Sparkles className="w-3.5 h-3.5" />
+                Dadu Keramat:
+              </span>
+              <div className="flex items-center gap-1">
+                {[1, 2, 3, 4, 5, 6].map((steps) => {
+                  const destTile = BOARD_TILES[(current.position + steps) % 40];
+                  return (
+                    <button
+                      key={steps}
+                      type="button"
+                      disabled={isAnimating}
+                      title={`Maju ${steps} langkah ke ${destTile?.name ?? ''}`}
+                      onClick={() =>
+                        onDispatch({ type: 'USE_SACRED_DICE', playerId: current.id, steps })
+                      }
+                      className="w-6.5 h-6.5 rounded-lg bg-[#FAF7F1] hover:bg-[#E6C98B] text-[#1D1A16] font-mono-num font-bold text-xs flex items-center justify-center cursor-pointer transition-colors disabled:opacity-40"
+                    >
+                      {steps}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
         {canControlCurrent && state.phase === 'WAITING_ROLL' && current.inJail && (
           <div className="pointer-events-auto flex items-center gap-2 flex-wrap justify-center">
             <button
@@ -1071,9 +1157,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ? 'Lelang Berlangsung'
                 : state.phase === 'CARD_MODAL'
                   ? 'Kartu Terbuka'
-                  : state.phase === 'DEBT_RESOLUTION'
-                    ? 'Pelunasan Tagihan'
-                    : 'Permainan Selesai'}
+                  : state.phase === 'LANDING_DECISION'
+                    ? 'Keputusan Kartu'
+                    : state.phase === 'DEBT_RESOLUTION'
+                      ? 'Pelunasan Tagihan'
+                      : 'Permainan Selesai'}
             </div>
           )}
 

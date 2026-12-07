@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowRight, Crown, Hammer, Home, MapPin, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Crown, Hammer, Home, MapPin, Sparkles, Tag, X } from 'lucide-react';
 import { BOARD_TILES, COLOR_GROUP_META } from '../../engine/boardData';
 import { canBuildHouse, getBuildUpgradePreview } from '../../engine/rules';
 import { GameAction, GameState } from '../../engine/types';
@@ -24,17 +24,21 @@ export const BuildPopoutModal: React.FC<BuildPopoutModalProps> = ({
   onDispatch,
   onClose,
 }) => {
+  const [useSubsidy, setUseSubsidy] = useState(false);
+
   const tile = BOARD_TILES[tileId];
   const player = state.players.find((p) => p.id === playerId);
   const prop = state.properties[tileId];
-  const preview = getBuildUpgradePreview(state, tileId);
+  const hasSubsidy = Boolean((player?.powerCards ?? []).includes('kpr_subsidy'));
+  const activeSubsidy = hasSubsidy && useSubsidy;
+  const preview = getBuildUpgradePreview(state, tileId, activeSubsidy);
 
   if (!tile || !player || !prop || prop.ownerId !== playerId || !preview) {
     return null;
   }
 
   const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
-  const check = canBuildHouse(state, playerId, tileId);
+  const check = canBuildHouse(state, playerId, tileId, activeSubsidy);
   const isHotelUpgrade = preview.nextLevel === 5;
   const rentGain = preview.nextRent - preview.currentRent;
   const cashAfter = player.cash - preview.cost;
@@ -169,9 +173,30 @@ export const BuildPopoutModal: React.FC<BuildPopoutModalProps> = ({
             </div>
 
             <div className="pt-1.5 border-t border-[#1D1A16]/10 flex items-center justify-between text-xs">
-              <span className="text-[#5C5349]">Biaya Pembangunan</span>
+              <span className="text-[#5C5349]">
+                Biaya Pembangunan
+                {state.activeBoardEvent?.kind === 'krisis_energi' && (
+                  <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#E4EFE9] text-[#1F3A2E] text-[9.5px] font-semibold">
+                    Diskon Krisis -25%
+                  </span>
+                )}
+              </span>
               <strong className="font-mono-num text-[#1D1A16]">{formatRupiah(preview.cost)}</strong>
             </div>
+            {hasSubsidy && (
+              <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#EFE7D4] border border-[#C5A467]/60 text-[11px] font-semibold text-[#6E5329] cursor-pointer">
+                <span className="flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-[#8C6D3F]" />
+                  Pakai Kartu Subsidi KPR (Diskon 50%)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={useSubsidy}
+                  onChange={(e) => setUseSubsidy(e.target.checked)}
+                  className="w-4 h-4 accent-[#1F3A2E]"
+                />
+              </label>
+            )}
             <div className="flex items-center justify-between text-[11px] text-[#6E655B]">
               <span>Kas Kamu ({formatRupiah(player.cash)})</span>
               <span
@@ -183,7 +208,7 @@ export const BuildPopoutModal: React.FC<BuildPopoutModalProps> = ({
               </span>
             </div>
             <div className="text-[10px] text-[#847A6E] text-center pt-1">
-              Maksimal 1 bangunan per giliran saat singgah kembali di kotamu
+              Maksimal 1 bangunan per properti di setiap giliran saat singgah kembali
             </div>
           </div>
 
@@ -199,7 +224,9 @@ export const BuildPopoutModal: React.FC<BuildPopoutModalProps> = ({
           <button
             type="button"
             disabled={isAnimating || !check.allowed}
-            onClick={() => onDispatch({ type: 'BUILD_HOUSE', playerId, tileId })}
+            onClick={() =>
+              onDispatch({ type: 'BUILD_HOUSE', playerId, tileId, useSubsidy: activeSubsidy })
+            }
             className={`${
               isHotelUpgrade ? 'atelier-btn-brass' : 'atelier-btn-primary'
             } w-full py-3 rounded-xl disabled:opacity-40 font-semibold text-xs sm:text-sm tracking-[0.06em] uppercase flex items-center justify-center gap-2 cursor-pointer`}

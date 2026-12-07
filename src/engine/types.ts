@@ -59,6 +59,36 @@ export interface PropertyState {
 }
 
 export type CardDeckType = 'community' | 'chance';
+export type CardDeckMode = 'creative' | 'classic';
+export type PowerCardType = 'rent_waiver' | 'hostile_takeover' | 'kpr_subsidy' | 'sacred_dice';
+export type BoardEventKind = 'musim_mudik' | 'festival_wisata' | 'krisis_energi' | 'car_free_day';
+
+export interface ActiveBoardEvent {
+  kind: BoardEventKind;
+  title: string;
+  summary: string;
+  remainingTurns: number;
+  targetGroup?: ColorGroup;
+  triggeredByPlayerId: string;
+}
+
+export interface PendingLandingDecision {
+  playerId: string;
+  tileId: number;
+  ownerId: string;
+  rentAmount: number;
+  canUseRentWaiver: boolean;
+  canUseHostileTakeover: boolean;
+  takeoverPrice: number;
+}
+
+export interface CardResolutionPayload {
+  option?: 'A' | 'B';
+  tileId?: number;
+  targetPlayerId?: string;
+  colorGroup?: ColorGroup;
+  diceRoll?: number;
+}
 
 export type CardEffect =
   | { type: 'gain'; amount: number }
@@ -70,13 +100,27 @@ export type CardEffect =
   | { type: 'move_nearest'; targetKind: 'station' | 'utility'; multiplier?: number }
   | { type: 'repairs'; perHouse: number; perHotel: number }
   | { type: 'go_to_jail' }
-  | { type: 'jail_free' };
+  | { type: 'jail_free' }
+  | { type: 'choice_investor'; grantAmount: number }
+  | { type: 'choice_flight'; refundAmount: number }
+  | { type: 'choice_revitalize'; cashAmount: number }
+  | { type: 'choice_audit_donation'; taxPercent: number; donationPerPlayer: number }
+  | { type: 'grant_power_card'; cardType: PowerCardType }
+  | { type: 'board_event'; kind: BoardEventKind; rounds: number; requiresGroupPick?: boolean }
+  | { type: 'wealth_redistribution'; amount: number }
+  | { type: 'arisan_pot'; ante: number }
+  | { type: 'swap_position' }
+  | { type: 'gotong_royong'; perOpponentTile: number; teamBonus: number }
+  | { type: 'flash_auction'; discountRatio: number; fallbackCash: number }
+  | { type: 'startup_dice'; lossAmount: number; midGain: number; jackpotGain: number }
+  | { type: 'choice_bpn_dispute'; adminFee: number };
 
 export interface GameCard {
   id: string;
   deck: CardDeckType;
   title: string;
   description: string;
+  badge?: string;
   effect: CardEffect;
 }
 
@@ -104,6 +148,7 @@ export interface PlayerState {
   inJail: boolean;
   jailTurns: number; // 0..3
   jailFreeCards: CardDeckType[];
+  powerCards: PowerCardType[];
   bankrupt: boolean;
   bankruptOrder?: number;
   stats: PlayerStats;
@@ -114,6 +159,7 @@ export type GamePhase =
   | 'BUY_OR_AUCTION'
   | 'AUCTION'
   | 'CARD_MODAL'
+  | 'LANDING_DECISION'
   | 'DEBT_RESOLUTION'
   | 'TURN_END'
   | 'GAME_OVER';
@@ -121,6 +167,7 @@ export type GamePhase =
 export interface AuctionState {
   tileId: number;
   currentBid: number;
+  startingBid?: number;
   highestBidderId: string | null;
   activeBidderIds: string[];
   currentBidderIndex: number;
@@ -163,6 +210,7 @@ export interface GameSettings {
   freeParkingJackpot: boolean;
   enableAuctions: boolean;
   enableTeams?: boolean;
+  cardDeckMode?: CardDeckMode;
   maxHousesBank: number;
   maxHotelsBank: number;
 }
@@ -185,13 +233,15 @@ export interface GameState {
   lastDice: [number, number] | null;
   doublesCount: number;
   pendingExtraTurn: boolean;
-  /** Whether the active player has already built a house/hotel during this turn (max 1 per turn). */
-  hasBuiltThisTurn: boolean;
-  /** Own property tile landed on during this turn that is eligible for building. */
+  /** Property tiles already built on during this turn (max 1 build per property per turn). */
+  builtTilesThisTurn: number[];
+  /** Own property tile landed on during this roll that is eligible for building. */
   buildableTileIdThisTurn: number | null;
   /** Property tiles newly acquired during this turn (cannot be built on immediately). */
   purchasedTilesThisTurn: number[];
   specialRentMultiplier: number | null; // e.g., 2x station or 10x utility from Chance card
+  activeBoardEvent: ActiveBoardEvent | null;
+  pendingLandingDecision: PendingLandingDecision | null;
   chanceDeck: string[];
   communityDeck: string[];
   pendingCard: PendingCardState | null;
@@ -217,18 +267,24 @@ export interface PlayerSetupConfig {
 
 export type GameAction =
   | { type: 'ROLL_DICE'; playerId: string; forcedDice?: [number, number] }
+  | { type: 'USE_SACRED_DICE'; playerId: string; steps: number }
   | { type: 'PAY_JAIL_BAIL'; playerId: string }
   | { type: 'USE_JAIL_FREE_CARD'; playerId: string }
   | { type: 'BUY_PROPERTY'; playerId: string }
   | { type: 'DECLINE_PROPERTY'; playerId: string }
   | { type: 'AUCTION_BID'; playerId: string; amount: number }
   | { type: 'AUCTION_PASS'; playerId: string }
-  | { type: 'RESOLVE_CARD'; playerId: string }
-  | { type: 'BUILD_HOUSE'; playerId: string; tileId: number }
+  | { type: 'RESOLVE_CARD'; playerId: string; payload?: CardResolutionPayload }
+  | {
+      type: 'RESOLVE_LANDING_DECISION';
+      playerId: string;
+      decision: 'pay_rent' | 'use_rent_waiver' | 'use_hostile_takeover';
+    }
+  | { type: 'BUILD_HOUSE'; playerId: string; tileId: number; useSubsidy?: boolean }
   | { type: 'SELL_HOUSE'; playerId: string; tileId: number }
   | { type: 'SELL_PROPERTY'; playerId: string; tileId: number }
   | { type: 'MORTGAGE_PROPERTY'; playerId: string; tileId: number }
-  | { type: 'UNMORTGAGE_PROPERTY'; playerId: string; tileId: number }
+  | { type: 'UNMORTGAGE_PROPERTY'; playerId: string; tileId: number; useSubsidy?: boolean }
   | { type: 'PROPOSE_TRADE'; offer: TradeOffer }
   | { type: 'ACCEPT_TRADE'; playerId: string }
   | { type: 'REJECT_TRADE'; playerId: string }

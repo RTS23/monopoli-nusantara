@@ -33,7 +33,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
   );
   const minBid =
     auction.highestBidderId === null
-      ? auction.minIncrement
+      ? Math.max(auction.minIncrement, auction.startingBid ?? 0)
       : auction.currentBid + auction.minIncrement;
 
   const increments = [100_000, 250_000, 500_000, 1_000_000];
@@ -85,7 +85,7 @@ export const AuctionModal: React.FC<AuctionModalProps> = ({
             <div className="text-xs text-[#5C5349] mt-1">
               {highestBidder
                 ? `Penawar Tertinggi: ${highestBidder.name}`
-                : 'Penawaran dibuka mulai Rp 100.000'}
+                : `Penawaran dibuka mulai ${formatRupiah(minBid)}`}
             </div>
           </div>
 

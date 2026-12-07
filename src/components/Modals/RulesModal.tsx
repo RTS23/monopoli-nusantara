@@ -80,7 +80,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
               (properti yang baru dibeli belum bisa langsung dibangun di giliran yang sama).
               Pembangunan dilakukan berurutan dari <strong className="text-[#1D1A16]">1–4 Rumah Joglo</strong>{' '}
               hingga <strong className="text-[#1D1A16]">Grand Hotel</strong>, dengan batas{' '}
-              <strong className="text-[#1D1A16]">maksimal 1 kali bangun per giliran</strong>. Jika
+              <strong className="text-[#1D1A16]">maksimal 1 kali bangun per properti di setiap giliran</strong>{' '}
+              (jika kamu melempar dadu kembar lalu singgah di propertimu yang lain, kamu tetap bisa
+              membangun lagi di sana). Jika
               kamu menguasai seluruh kota dalam satu komplek warna (<strong className="text-[#1D1A16]">Monopoli Komplek</strong>),
               seluruh harga sewa di komplek tersebut otomatis dikali{' '}
               <strong className="text-[#1D1A16]">2× lipat</strong> (termasuk rumah &amp; hotel).
@@ -88,7 +90,22 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
           </section>
           <section className="p-4 rounded-xl atelier-inset">
             <h4 className="font-display font-semibold text-lg text-[#1D1A16]">
-              5. Mode Tim Opsional (Tim A vs Tim B)
+              5. Kartu Kesempatan &amp; Dana Umum (Dek Kreatif Nusantara)
+            </h4>
+            <p className="mt-1">
+              Selain <strong className="text-[#1D1A16]">Dek Klasik</strong>, tersedia{' '}
+              <strong className="text-[#1D1A16]">Dek Nusantara Kreatif</strong> berisi kartu{' '}
+              <strong className="text-[#1D1A16]">Pilihan Taktis</strong> (2 opsi),{' '}
+              <strong className="text-[#1D1A16]">Kartu Simpan</strong> (Voucher Bebas Sewa, Akuisisi
+              Paksa, Subsidi KPR 0%/-50%, Dadu Keramat 1–6 langkah),{' '}
+              <strong className="text-[#1D1A16]">Event Papan</strong> (Musim Mudik, Festival Wisata,
+              Krisis Energi, CFD), serta kartu sosial &amp; risiko tinggi (Arisan Nusantara, Tukar
+              Posisi, Lelang Kilat 50%, Dadu Startup Unicorn).
+            </p>
+          </section>
+          <section className="p-4 rounded-xl atelier-inset">
+            <h4 className="font-display font-semibold text-lg text-[#1D1A16]">
+              6. Mode Tim Opsional (Tim A vs Tim B)
             </h4>
             <p className="mt-1">
               Di Lobby Lokal maupun Online Room P2P, Anda bebas memilih{' '}
@@ -101,7 +118,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
           </section>
           <section className="p-4 rounded-xl atelier-inset">
             <h4 className="font-display font-semibold text-lg text-[#1D1A16]">
-              6. Kontrol Kamera 3D &amp; Pintasan
+              7. Kontrol Kamera 3D &amp; Pintasan
             </h4>
             <p className="mt-1">
               Seret layar untuk memutar papan 360°, cubit atau scroll untuk zoom, ketuk petak 3D

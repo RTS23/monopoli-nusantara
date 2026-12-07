@@ -2,12 +2,12 @@ import {
   ALL_CARDS_BY_ID,
   AUCTION_MIN_INCREMENT,
   BOARD_TILES,
-  CHANCE_CARDS,
   COLOR_GROUP_META,
-  COMMUNITY_CARDS,
   DEFAULT_SETTINGS,
+  getDeckCardIds,
   JAIL_BAIL_AMOUNT,
   JAIL_TILE_ID,
+  POWER_CARD_META,
   STATION_TILE_IDS,
   UTILITY_TILE_IDS,
 } from './boardData';
@@ -23,16 +23,24 @@ import {
   countPlayerBuildings,
   getActivePlayers,
   getCurrentPlayer,
+  getEffectiveHouseCost,
+  getEligibleBpnDisputeTiles,
+  getEligibleRevitalizeTiles,
+  getHostileTakeoverPrice,
   getPlayerById,
   getSellPropertyValue,
   getTeamGameWinner,
   getUnmortgageCost,
+  getUnownedPurchasableTiles,
   isPurchasableTile,
   ownsFullGroup,
+  RUPIAH_UNIT,
 } from './rules';
 import {
   ActionResult,
+  BoardEventKind,
   CardDeckType,
+  ColorGroup,
   GameAction,
   GameEvent,
   GameSettings,
@@ -40,6 +48,7 @@ import {
   LogEntry,
   PlayerSetupConfig,
   PlayerState,
+  PowerCardType,
 } from './types';
 
 function shuffleArray<T>(items: T[]): T[] {
@@ -65,11 +74,16 @@ function cloneState(state: GameState): GameState {
     players: state.players.map((p) => ({
       ...p,
       jailFreeCards: [...p.jailFreeCards],
+      powerCards: [...(p.powerCards ?? [])],
       stats: { ...p.stats },
     })),
     properties: Object.fromEntries(
       Object.entries(state.properties).map(([k, v]) => [Number(k), { ...v }])
     ),
+    builtTilesThisTurn: [...(state.builtTilesThisTurn ?? [])],
+    purchasedTilesThisTurn: [...(state.purchasedTilesThisTurn ?? [])],
+    activeBoardEvent: state.activeBoardEvent ? { ...state.activeBoardEvent } : null,
+    pendingLandingDecision: state.pendingLandingDecision ? { ...state.pendingLandingDecision } : null,
     chanceDeck: [...state.chanceDeck],
     communityDeck: [...state.communityDeck],
     pendingCard: state.pendingCard ? { ...state.pendingCard } : null,
@@ -128,6 +142,7 @@ export function createInitialGameState(
     inJail: false,
     jailTurns: 0,
     jailFreeCards: [],
+    powerCards: [],
     bankrupt: false,
     stats: {
       rentCollected: 0,
@@ -149,12 +164,14 @@ export function createInitialGameState(
     lastDice: null,
     doublesCount: 0,
     pendingExtraTurn: false,
-    hasBuiltThisTurn: false,
+    builtTilesThisTurn: [],
     buildableTileIdThisTurn: null,
     purchasedTilesThisTurn: [],
     specialRentMultiplier: null,
-    chanceDeck: shuffleArray(CHANCE_CARDS.map((c) => c.id)),
-    communityDeck: shuffleArray(COMMUNITY_CARDS.map((c) => c.id)),
+    activeBoardEvent: null,
+    pendingLandingDecision: null,
+    chanceDeck: shuffleArray(getDeckCardIds('chance', settings.cardDeckMode ?? 'creative')),
+    communityDeck: shuffleArray(getDeckCardIds('community', settings.cardDeckMode ?? 'creative')),
     pendingCard: null,
     auction: null,
     pendingTrade: null,
@@ -324,16 +341,51 @@ function chargePlayer(
   return false;
 }
 
+function consumePowerCard(player: PlayerState, cardType: PowerCardType): boolean {
+  if (!player.powerCards) player.powerCards = [];
+  const idx = player.powerCards.indexOf(cardType);
+  if (idx === -1) return false;
+  player.powerCards.splice(idx, 1);
+  return true;
+}
+
+function awardGoSalary(state: GameState, events: GameEvent[], player: PlayerState) {
+  const mudikBonus = state.activeBoardEvent?.kind === 'musim_mudik' ? 500_000 : 0;
+  const total = state.settings.goSalary + mudikBonus;
+  player.cash += total;
+  events.push({
+    type: 'CASH_CHANGE',
+    playerId: player.id,
+    delta: total,
+    reason: mudikBonus > 0 ? 'Gaji MULAI + THR Mudik' : 'Gaji Lewat MULAI',
+    counterpartyId: 'bank',
+  });
+  events.push({
+    type: 'BANNER',
+    title: mudikBonus > 0 ? 'Melewati MULAI + THR Mudik!' : 'Melewati MULAI!',
+    subtitle: `${player.name} menerima ${formatRpSimple(total)}`,
+    tone: 'emerald',
+  });
+  pushLog(
+    state,
+    `${player.name} melewati MULAI dan menerima ${formatRpSimple(total)}${mudikBonus > 0 ? ' (termasuk THR Musim Mudik)' : ''}.`,
+    'money'
+  );
+}
+
 function drawCard(state: GameState, events: GameEvent[], player: PlayerState, deck: CardDeckType) {
   const deckArr = deck === 'chance' ? state.chanceDeck : state.communityDeck;
   if (deckArr.length === 0) {
-    const refill = deck === 'chance' ? CHANCE_CARDS.map((c) => c.id) : COMMUNITY_CARDS.map((c) => c.id);
+    const refill = getDeckCardIds(deck, state.settings.cardDeckMode ?? 'creative');
     deckArr.push(...shuffleArray(refill));
   }
 
   const cardId = deckArr.shift()!;
   const card = ALL_CARDS_BY_ID[cardId];
-  if (card.effect.type !== 'jail_free') {
+  const isOneOfAKindHeld =
+    card.effect.type === 'jail_free' ||
+    (card.effect.type === 'grant_power_card' && card.effect.cardType === 'hostile_takeover');
+  if (!isOneOfAKindHeld) {
     deckArr.push(cardId);
   }
 
@@ -363,12 +415,49 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
     }
 
     case 'jail': {
-      pushLog(state, `${player.name} hanya lewat di Penjara.`, 'info');
+      if (state.activeBoardEvent?.kind === 'car_free_day') {
+        const bonus = 500_000;
+        player.cash += bonus;
+        events.push({
+          type: 'CASH_CHANGE',
+          playerId: player.id,
+          delta: bonus,
+          reason: 'Insentif Hari Bebas Kendaraan',
+          counterpartyId: 'bank',
+        });
+        events.push({
+          type: 'BANNER',
+          title: 'Insentif CFD!',
+          subtitle: `${player.name} menerima ${formatRpSimple(bonus)} di Penjara (Cuma Lewat)`,
+          tone: 'emerald',
+        });
+        pushLog(state, `${player.name} menerima insentif CFD ${formatRpSimple(bonus)} saat cuma lewat Penjara.`, 'money');
+      } else {
+        pushLog(state, `${player.name} hanya lewat di Penjara.`, 'info');
+      }
       finishLandingStep(state, events);
       return;
     }
 
     case 'free_parking': {
+      if (state.activeBoardEvent?.kind === 'car_free_day') {
+        const bonus = 500_000;
+        player.cash += bonus;
+        events.push({
+          type: 'CASH_CHANGE',
+          playerId: player.id,
+          delta: bonus,
+          reason: 'Insentif Hari Bebas Kendaraan',
+          counterpartyId: 'bank',
+        });
+        events.push({
+          type: 'BANNER',
+          title: 'Insentif CFD!',
+          subtitle: `${player.name} menerima ${formatRpSimple(bonus)} di Parkir Bebas`,
+          tone: 'emerald',
+        });
+        pushLog(state, `${player.name} menerima insentif CFD ${formatRpSimple(bonus)} di Parkir Bebas.`, 'money');
+      }
       if (state.settings.freeParkingJackpot && state.freeParkingPool > 0) {
         const jackpot = state.freeParkingPool;
         state.freeParkingPool = 0;
@@ -387,7 +476,7 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
           tone: 'gold',
         });
         pushLog(state, `${player.name} meraih Jackpot Parkir Bebas ${formatRpSimple(jackpot)}!`, 'money');
-      } else {
+      } else if (state.activeBoardEvent?.kind !== 'car_free_day') {
         pushLog(state, `${player.name} beristirahat santai di Parkir Bebas.`, 'info');
       }
       finishLandingStep(state, events);
@@ -435,9 +524,13 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
       if (existing.ownerId === player.id) {
         pushLog(state, `${player.name} singgah di properti miliknya sendiri (${tile.name}).`, 'info');
         if (tile.kind === 'property') {
-          state.buildableTileIdThisTurn = tile.id;
-          if (!existing.mortgaged && existing.houses < 5 && !state.hasBuiltThisTurn) {
-            events.push({ type: 'OWN_PROPERTY_LANDED', playerId: player.id, tileId: tile.id });
+          const alreadyBuiltHere = (state.builtTilesThisTurn ?? []).includes(tile.id);
+          const justBoughtHere = state.purchasedTilesThisTurn.includes(tile.id);
+          if (!alreadyBuiltHere && !justBoughtHere) {
+            state.buildableTileIdThisTurn = tile.id;
+            if (!existing.mortgaged && existing.houses < 5) {
+              events.push({ type: 'OWN_PROPERTY_LANDED', playerId: player.id, tileId: tile.id });
+            }
           }
         }
         finishLandingStep(state, events);
@@ -468,6 +561,39 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
 
       const diceSum = state.lastDice ? state.lastDice[0] + state.lastDice[1] : 7;
       const rent = calculateRent(state, tile.id, diceSum, state.specialRentMultiplier);
+
+      if (rent === 0 && tile.kind === 'utility' && state.activeBoardEvent?.kind === 'krisis_energi') {
+        pushLog(state, `Krisis Energi aktif — ${tile.name} tidak menagih sewa sementara!`, 'info');
+      }
+
+      const heldCards = player.powerCards ?? [];
+      const canUseRentWaiver = rent > 0 && heldCards.includes('rent_waiver');
+      const takeoverPrice = getHostileTakeoverPrice(state, tile.id);
+      const canUseHostileTakeover =
+        heldCards.includes('hostile_takeover') &&
+        existing.houses === 0 &&
+        takeoverPrice > 0 &&
+        player.cash >= takeoverPrice;
+
+      if (canUseRentWaiver || canUseHostileTakeover) {
+        state.pendingLandingDecision = {
+          playerId: player.id,
+          tileId: tile.id,
+          ownerId: owner.id,
+          rentAmount: rent,
+          canUseRentWaiver,
+          canUseHostileTakeover,
+          takeoverPrice,
+        };
+        state.phase = 'LANDING_DECISION';
+        return;
+      }
+
+      if (rent <= 0) {
+        finishLandingStep(state, events);
+        return;
+      }
+
       const paid = chargePlayer(
         state,
         events,
@@ -483,7 +609,7 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
   }
 }
 
-function startAuction(state: GameState, events: GameEvent[], tileId: number) {
+function startAuction(state: GameState, events: GameEvent[], tileId: number, startingBid = 0) {
   const activePlayers = getActivePlayers(state);
   const startIdx = activePlayers.findIndex((p) => p.id === getCurrentPlayer(state).id);
   const orderedIds = [
@@ -494,6 +620,7 @@ function startAuction(state: GameState, events: GameEvent[], tileId: number) {
   state.auction = {
     tileId,
     currentBid: 0,
+    startingBid: startingBid > 0 ? startingBid : undefined,
     highestBidderId: null,
     activeBidderIds: orderedIds,
     currentBidderIndex: 0,
@@ -504,7 +631,13 @@ function startAuction(state: GameState, events: GameEvent[], tileId: number) {
 
   const tile = BOARD_TILES[tileId];
   events.push({ type: 'AUCTION_STARTED', tileId });
-  pushLog(state, `Lelang dibuka untuk ${tile.name}!`, 'auction');
+  pushLog(
+    state,
+    startingBid > 0
+      ? `Lelang Kilat dibuka untuk ${tile.name} (harga buka ${formatRpSimple(startingBid)})!`
+      : `Lelang dibuka untuk ${tile.name}!`,
+    'auction'
+  );
 }
 
 function advanceToNextPlayer(state: GameState) {
@@ -519,11 +652,19 @@ function advanceToNextPlayer(state: GameState) {
   state.turnNumber += 1;
   state.doublesCount = 0;
   state.pendingExtraTurn = false;
-  state.hasBuiltThisTurn = false;
+  state.builtTilesThisTurn = [];
   state.buildableTileIdThisTurn = null;
   state.purchasedTilesThisTurn = [];
   state.specialRentMultiplier = null;
+  state.pendingLandingDecision = null;
   state.pendingTrade = null;
+  if (state.activeBoardEvent) {
+    state.activeBoardEvent.remainingTurns -= 1;
+    if (state.activeBoardEvent.remainingTurns <= 0) {
+      pushLog(state, `Event papan "${state.activeBoardEvent.title}" telah berakhir.`, 'info');
+      state.activeBoardEvent = null;
+    }
+  }
   state.phase = 'WAITING_ROLL';
 }
 
@@ -689,13 +830,23 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
 
       // Normal roll (not in jail)
       if (isDouble) {
-        state.doublesCount += 1;
-        if (state.doublesCount >= 3) {
-          pushLog(state, `${current.name} melempar kembar 3× berturut-turut!`, 'jail');
-          sendPlayerToJail(state, events, current, 'Dadu kembar 3× berturut-turut');
-          return { state, events };
+        if (state.activeBoardEvent?.kind === 'car_free_day') {
+          state.doublesCount = 0;
+          state.pendingExtraTurn = false;
+          pushLog(
+            state,
+            `${current.name} melempar kembar (${d1}+${d2}), namun Hari Bebas Kendaraan aktif — tanpa lemparan ekstra.`,
+            'info'
+          );
+        } else {
+          state.doublesCount += 1;
+          if (state.doublesCount >= 3) {
+            pushLog(state, `${current.name} melempar kembar 3× berturut-turut!`, 'jail');
+            sendPlayerToJail(state, events, current, 'Dadu kembar 3× berturut-turut');
+            return { state, events };
+          }
+          state.pendingExtraTurn = true;
         }
-        state.pendingExtraTurn = true;
       } else {
         state.doublesCount = 0;
         state.pendingExtraTurn = false;
@@ -715,28 +866,165 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       });
 
       if (move.passedGo) {
-        current.cash += state.settings.goSalary;
-        events.push({
-          type: 'CASH_CHANGE',
-          playerId: current.id,
-          delta: state.settings.goSalary,
-          reason: 'Gaji Lewat MULAI',
-          counterpartyId: 'bank',
-        });
+        awardGoSalary(state, events, current);
+      }
+
+      resolveLanding(state, events, current);
+      return { state, events };
+    }
+
+    case 'USE_SACRED_DICE': {
+      if (state.phase !== 'WAITING_ROLL' || action.playerId !== current.id || current.inJail) {
+        return { state: prevState, events: [], error: 'Dadu Keramat tidak dapat digunakan saat ini.' };
+      }
+      const steps = Math.floor(action.steps);
+      if (steps < 1 || steps > 6) {
+        return { state: prevState, events: [], error: 'Pilih langkah antara 1 sampai 6.' };
+      }
+      if (!consumePowerCard(current, 'sacred_dice')) {
+        return { state: prevState, events: [], error: 'Kamu tidak memiliki kartu Dadu Keramat.' };
+      }
+
+      state.pendingTrade = null;
+      state.buildableTileIdThisTurn = null;
+      state.doublesCount = 0;
+      state.pendingExtraTurn = false;
+      current.stats.turnsPlayed += 1;
+
+      events.push({
+        type: 'BANNER',
+        title: 'Dadu Keramat!',
+        subtitle: `${current.name} memilih maju tepat ${steps} langkah`,
+        tone: 'gold',
+      });
+      pushLog(state, `${current.name} memakai Dadu Keramat dan melangkah tepat ${steps} petak!`, 'card');
+
+      const prevPos = current.position;
+      const move = buildStepPath(prevPos, steps);
+      current.position = move.to;
+      events.push({
+        type: 'PAWN_MOVED',
+        playerId: current.id,
+        from: prevPos,
+        to: move.to,
+        path: move.path,
+        passedGo: move.passedGo,
+      });
+      if (move.passedGo) {
+        awardGoSalary(state, events, current);
+      }
+      resolveLanding(state, events, current);
+      return { state, events };
+    }
+
+    case 'RESOLVE_LANDING_DECISION': {
+      if (state.phase !== 'LANDING_DECISION' || !state.pendingLandingDecision) {
+        return { state: prevState, events: [], error: 'Tidak ada keputusan singgah yang menunggu.' };
+      }
+      const dec = state.pendingLandingDecision;
+      if (action.playerId !== dec.playerId) {
+        return { state: prevState, events: [], error: 'Bukan giliranmu memilih keputusan ini.' };
+      }
+      const player = getPlayerById(state, dec.playerId)!;
+      const owner = getPlayerById(state, dec.ownerId)!;
+      const tile = BOARD_TILES[dec.tileId];
+      state.pendingLandingDecision = null;
+
+      if (action.decision === 'use_rent_waiver') {
+        if (!dec.canUseRentWaiver || !consumePowerCard(player, 'rent_waiver')) {
+          return { state: prevState, events: [], error: 'Voucher Bebas Sewa tidak tersedia.' };
+        }
         events.push({
           type: 'BANNER',
-          title: 'Melewati MULAI!',
-          subtitle: `${current.name} menerima ${formatRpSimple(state.settings.goSalary)}`,
+          title: 'Tamu Kehormatan!',
+          subtitle: `${player.name} memakai Voucher Bebas Sewa di ${tile.name}`,
           tone: 'emerald',
         });
         pushLog(
           state,
-          `${current.name} melewati MULAI dan menerima ${formatRpSimple(state.settings.goSalary)}.`,
-          'money'
+          `${player.name} memakai Voucher Bebas Sewa di ${tile.name} (hemat ${formatRpSimple(dec.rentAmount)})!`,
+          'card'
         );
+        finishLandingStep(state, events);
+        return { state, events };
       }
 
-      resolveLanding(state, events, current);
+      if (action.decision === 'use_hostile_takeover') {
+        if (
+          !dec.canUseHostileTakeover ||
+          player.cash < dec.takeoverPrice ||
+          !consumePowerCard(player, 'hostile_takeover')
+        ) {
+          return { state: prevState, events: [], error: 'Akuisisi Paksa tidak dapat dilakukan.' };
+        }
+        player.cash -= dec.takeoverPrice;
+        owner.cash += dec.takeoverPrice;
+        player.stats.propertiesBought += 1;
+        state.properties[tile.id] = {
+          ownerId: player.id,
+          houses: 0,
+          mortgaged: false,
+        };
+        if (!state.purchasedTilesThisTurn.includes(tile.id)) {
+          state.purchasedTilesThisTurn.push(tile.id);
+        }
+        // Return rare hostile takeover card to bottom of chance deck
+        state.chanceDeck.push('ks_c4');
+
+        events.push({
+          type: 'CASH_CHANGE',
+          playerId: player.id,
+          delta: -dec.takeoverPrice,
+          reason: `Akuisisi Paksa ${tile.name}`,
+          counterpartyId: owner.id,
+        });
+        events.push({
+          type: 'CASH_CHANGE',
+          playerId: owner.id,
+          delta: dec.takeoverPrice,
+          reason: `Akuisisi Paksa ${tile.name}`,
+          counterpartyId: player.id,
+        });
+        events.push({
+          type: 'PROPERTY_BOUGHT',
+          playerId: player.id,
+          tileId: tile.id,
+          price: dec.takeoverPrice,
+        });
+        events.push({
+          type: 'BANNER',
+          title: 'Akuisisi Paksa!',
+          subtitle: `${player.name} mengambil alih ${tile.name} dari ${owner.name} seharga ${formatRpSimple(dec.takeoverPrice)}!`,
+          tone: 'crimson',
+        });
+        pushLog(
+          state,
+          `${player.name} mengakuisisi paksa ${tile.name} dari ${owner.name} seharga ${formatRpSimple(dec.takeoverPrice)}!`,
+          'property'
+        );
+
+        if (tile.group && ownsFullGroup(state, player.id, tile.group)) {
+          const groupName = COLOR_GROUP_META[tile.group].name;
+          events.push({
+            type: 'BANNER',
+            title: 'MONOPOLI KOMPLEK!',
+            subtitle: `${player.name} menguasai penuh ${groupName} — seluruh sewa komplek ini 2× lipat!`,
+            tone: 'gold',
+          });
+        }
+        finishLandingStep(state, events);
+        return { state, events };
+      }
+
+      // Default: pay_rent
+      if (dec.rentAmount <= 0) {
+        finishLandingStep(state, events);
+        return { state, events };
+      }
+      const paid = chargePlayer(state, events, player, owner.id, dec.rentAmount, `Sewa ${tile.name}`, {
+        isRent: true,
+      });
+      if (paid) finishLandingStep(state, events);
       return { state, events };
     }
 
@@ -871,7 +1159,7 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       const bidder = getPlayerById(state, action.playerId)!;
       const minRequired =
         auction.highestBidderId === null
-          ? auction.minIncrement
+          ? Math.max(auction.minIncrement, auction.startingBid ?? 0)
           : auction.currentBid + auction.minIncrement;
       if (action.amount < minRequired || action.amount > bidder.cash) {
         return { state: prevState, events: [], error: 'Nominal tawaran tidak valid.' };
@@ -1074,19 +1362,7 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
             passedGo: effect.collectGo && move.passedGo,
           });
           if (effect.collectGo && move.passedGo) {
-            player.cash += state.settings.goSalary;
-            events.push({
-              type: 'CASH_CHANGE',
-              playerId: player.id,
-              delta: state.settings.goSalary,
-              reason: 'Gaji Lewat MULAI',
-              counterpartyId: 'bank',
-            });
-            pushLog(
-              state,
-              `${player.name} melewati MULAI dan menerima ${formatRpSimple(state.settings.goSalary)}.`,
-              'money'
-            );
+            awardGoSalary(state, events, player);
           }
           resolveLanding(state, events, player);
           return { state, events };
@@ -1127,16 +1403,602 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
             passedGo: move.passedGo,
           });
           if (move.passedGo) {
-            player.cash += state.settings.goSalary;
+            awardGoSalary(state, events, player);
+          }
+          resolveLanding(state, events, player);
+          return { state, events };
+        }
+
+        case 'choice_investor': {
+          const payload = action.payload;
+          const unowned = getUnownedPurchasableTiles(state);
+          if (payload?.option === 'B' && unowned.length > 0) {
+            const targetId =
+              payload.tileId !== undefined && unowned.some((t) => t.id === payload.tileId)
+                ? payload.tileId
+                : unowned[0].id;
+            const prevPos = player.position;
+            const steps = (targetId - prevPos + 40) % 40 || 40;
+            const move = buildStepPath(prevPos, steps);
+            player.position = targetId;
+            events.push({
+              type: 'PAWN_MOVED',
+              playerId: player.id,
+              from: prevPos,
+              to: targetId,
+              path: move.path,
+              passedGo: move.passedGo,
+            });
+            if (move.passedGo) {
+              awardGoSalary(state, events, player);
+            }
+            pushLog(
+              state,
+              `${player.name} memilih terbang menuju kota kosong ${BOARD_TILES[targetId].name} (${card.title}).`,
+              'card'
+            );
+            resolveLanding(state, events, player);
+            return { state, events };
+          }
+          // Default Option A: take grant cash
+          player.cash += effect.grantAmount;
+          events.push({
+            type: 'CASH_CHANGE',
+            playerId: player.id,
+            delta: effect.grantAmount,
+            reason: card.title,
+            counterpartyId: 'bank',
+          });
+          pushLog(
+            state,
+            `${player.name} memilih hibah cepat ${formatRpSimple(effect.grantAmount)} (${card.title}).`,
+            'money'
+          );
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'choice_flight': {
+          const payload = action.payload;
+          if (payload?.option === 'A') {
+            const targetId =
+              payload.tileId !== undefined && STATION_TILE_IDS.includes(payload.tileId)
+                ? payload.tileId
+                : STATION_TILE_IDS[0];
+            const prevPos = player.position;
+            const steps = (targetId - prevPos + 40) % 40 || 40;
+            const move = buildStepPath(prevPos, steps);
+            player.position = targetId;
+            events.push({
+              type: 'PAWN_MOVED',
+              playerId: player.id,
+              from: prevPos,
+              to: targetId,
+              path: move.path,
+              passedGo: move.passedGo,
+            });
+            if (move.passedGo) {
+              awardGoSalary(state, events, player);
+            }
+            pushLog(
+              state,
+              `${player.name} terbang menuju ${BOARD_TILES[targetId].name} (${card.title}).`,
+              'card'
+            );
+            resolveLanding(state, events, player);
+            return { state, events };
+          }
+          // Option B: refund cash
+          player.cash += effect.refundAmount;
+          events.push({
+            type: 'CASH_CHANGE',
+            playerId: player.id,
+            delta: effect.refundAmount,
+            reason: `Refund ${card.title}`,
+            counterpartyId: 'bank',
+          });
+          pushLog(
+            state,
+            `${player.name} membatalkan penerbangan dan menerima refund ${formatRpSimple(effect.refundAmount)}.`,
+            'money'
+          );
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'choice_revitalize': {
+          const payload = action.payload;
+          const eligible = getEligibleRevitalizeTiles(state, player.id);
+          if (payload?.option === 'A' && eligible.length > 0) {
+            const targetTile =
+              eligible.find((t) => t.id === payload.tileId) ?? eligible[0];
+            const prop = state.properties[targetTile.id];
+            prop.houses += 1;
+            player.stats.housesBuilt += 1;
+            events.push({
+              type: 'HOUSE_BUILT',
+              playerId: player.id,
+              tileId: targetTile.id,
+              newLevel: prop.houses,
+            });
+            events.push({
+              type: 'BANNER',
+              title: 'Revitalisasi Gratis!',
+              subtitle: `${player.name} membangun ${prop.houses === 5 ? 'Grand Hotel' : `Rumah ke-${prop.houses}`} gratis di ${targetTile.name}`,
+              tone: 'emerald',
+            });
+            pushLog(
+              state,
+              `${player.name} membangun ${prop.houses === 5 ? 'Grand Hotel' : `Rumah ke-${prop.houses}`} GRATIS di ${targetTile.name} (${card.title})!`,
+              'property'
+            );
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          // Option B: take renovation cash
+          player.cash += effect.cashAmount;
+          events.push({
+            type: 'CASH_CHANGE',
+            playerId: player.id,
+            delta: effect.cashAmount,
+            reason: card.title,
+            counterpartyId: 'bank',
+          });
+          pushLog(
+            state,
+            `${player.name} mencairkan dana renovasi ${formatRpSimple(effect.cashAmount)} (${card.title}).`,
+            'money'
+          );
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'choice_audit_donation': {
+          const payload = action.payload;
+          const others = getActivePlayers(state).filter((p) => p.id !== player.id);
+          if (payload?.option === 'B' && others.length > 0) {
+            const total = others.length * effect.donationPerPlayer;
+            if (player.cash >= total) {
+              player.cash -= total;
+              events.push({
+                type: 'CASH_CHANGE',
+                playerId: player.id,
+                delta: -total,
+                reason: 'Donasi Sosial',
+                counterpartyId: 'bank',
+              });
+              for (const other of others) {
+                other.cash += effect.donationPerPlayer;
+                events.push({
+                  type: 'CASH_CHANGE',
+                  playerId: other.id,
+                  delta: effect.donationPerPlayer,
+                  reason: 'Donasi Sosial',
+                  counterpartyId: player.id,
+                });
+              }
+              pushLog(
+                state,
+                `${player.name} memilih Donasi Sosial: membagikan ${formatRpSimple(effect.donationPerPlayer)} ke tiap pemain lain.`,
+                'money'
+              );
+              finishLandingStep(state, events);
+            } else {
+              const paid = chargePlayer(state, events, player, 'bank', total, 'Donasi Sosial');
+              if (paid) finishLandingStep(state, events);
+            }
+            return { state, events };
+          }
+          // Option A: pay 10% cash to bank
+          const taxAmount =
+            Math.round((player.cash * (effect.taxPercent / 100)) / RUPIAH_UNIT) * RUPIAH_UNIT;
+          if (taxAmount <= 0) {
+            pushLog(state, `${player.name} tidak memiliki kas kena pajak audit.`, 'info');
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          const paid = chargePlayer(state, events, player, 'bank', taxAmount, 'Audit Pajak 10%', {
+            addToFreeParking: true,
+          });
+          if (paid) finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'grant_power_card': {
+          if (!player.powerCards) player.powerCards = [];
+          player.powerCards.push(effect.cardType);
+          const meta = POWER_CARD_META[effect.cardType];
+          events.push({
+            type: 'BANNER',
+            title: `${meta.name} Disimpan!`,
+            subtitle: `${player.name} menyimpan kartu spesial: ${meta.shortName}`,
+            tone: 'gold',
+          });
+          pushLog(state, `${player.name} menyimpan kartu spesial: ${meta.name}.`, 'card');
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'board_event': {
+          const activeCount = Math.max(1, getActivePlayers(state).length);
+          const remainingTurns = activeCount * effect.rounds;
+          const eventMeta: Record<BoardEventKind, { title: string; summary: string }> = {
+            musim_mudik: {
+              title: 'Musim Mudik & Libur Panjang',
+              summary: 'Sewa Transportasi 2× · Lewat MULAI +Rp 500 Rb THR',
+            },
+            festival_wisata: {
+              title: 'Festival Wisata Nusantara',
+              summary: 'Sewa komplek terpilih naik +50%',
+            },
+            krisis_energi: {
+              title: 'Krisis Energi Nasional',
+              summary: 'PLN & PDAM bebas sewa · Diskon bangun rumah 25%',
+            },
+            car_free_day: {
+              title: 'Hari Bebas Kendaraan (CFD)',
+              summary: 'Parkir/Lewat Penjara +Rp 500 Rb · Kembar tanpa ekstra',
+            },
+          };
+          const chosenGroup: ColorGroup | undefined = effect.requiresGroupPick
+            ? action.payload?.colorGroup ?? 'green'
+            : undefined;
+          const base = eventMeta[effect.kind];
+          const summary =
+            effect.kind === 'festival_wisata' && chosenGroup
+              ? `Sewa komplek ${COLOR_GROUP_META[chosenGroup].name} naik +50%`
+              : base.summary;
+
+          state.activeBoardEvent = {
+            kind: effect.kind,
+            title: base.title,
+            summary,
+            remainingTurns,
+            targetGroup: chosenGroup,
+            triggeredByPlayerId: player.id,
+          };
+          events.push({
+            type: 'BANNER',
+            title: `Event Papan: ${base.title}!`,
+            subtitle: `${summary} (${remainingTurns} giliran)`,
+            tone: 'gold',
+          });
+          pushLog(
+            state,
+            `${player.name} mengaktifkan Event Papan "${base.title}" — ${summary} (${remainingTurns} giliran).`,
+            'card'
+          );
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'wealth_redistribution': {
+          const active = getActivePlayers(state);
+          if (active.length < 2) {
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          const sorted = [...active].sort((a, b) => b.cash - a.cash);
+          const richest = sorted[0];
+          const poorest = sorted[sorted.length - 1];
+          if (richest.id === poorest.id || richest.cash === poorest.cash) {
+            pushLog(state, `Kas semua pemain seimbang — tidak ada transfer Pajak Progresif.`, 'info');
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          const transfer = Math.min(richest.cash, effect.amount);
+          if (transfer > 0) {
+            richest.cash -= transfer;
+            poorest.cash += transfer;
+            events.push({
+              type: 'CASH_CHANGE',
+              playerId: richest.id,
+              delta: -transfer,
+              reason: 'Pajak Progresif Konglomerat',
+              counterpartyId: poorest.id,
+            });
+            events.push({
+              type: 'CASH_CHANGE',
+              playerId: poorest.id,
+              delta: transfer,
+              reason: 'Bantuan Pajak Progresif',
+              counterpartyId: richest.id,
+            });
+            events.push({
+              type: 'BANNER',
+              title: 'Pajak Progresif Konglomerat!',
+              subtitle: `${richest.name} menyumbang ${formatRpSimple(transfer)} ke ${poorest.name}`,
+              tone: 'gold',
+            });
+            pushLog(
+              state,
+              `Pajak Progresif: ${richest.name} menyumbang ${formatRpSimple(transfer)} kepada ${poorest.name}!`,
+              'money'
+            );
+          }
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'arisan_pot': {
+          const active = getActivePlayers(state);
+          let pot = 0;
+          for (const p of active) {
+            const contribution = Math.min(p.cash, effect.ante);
+            if (contribution > 0) {
+              p.cash -= contribution;
+              pot += contribution;
+              events.push({
+                type: 'CASH_CHANGE',
+                playerId: p.id,
+                delta: -contribution,
+                reason: 'Setoran Arisan Nusantara',
+                counterpartyId: 'bank',
+              });
+            }
+          }
+          const winnerIdx =
+            action.payload?.diceRoll !== undefined
+              ? Math.abs(action.payload.diceRoll) % active.length
+              : Math.floor(Math.random() * active.length);
+          const winner = active[winnerIdx] ?? player;
+          if (pot > 0) {
+            winner.cash += pot;
+            events.push({
+              type: 'CASH_CHANGE',
+              playerId: winner.id,
+              delta: pot,
+              reason: 'Menang Undian Arisan Nusantara',
+              counterpartyId: 'bank',
+            });
+            events.push({
+              type: 'BANNER',
+              title: 'Pemenang Arisan Nusantara!',
+              subtitle: `${winner.name} membawa pulang seluruh pot ${formatRpSimple(pot)}!`,
+              tone: 'gold',
+            });
+            pushLog(
+              state,
+              `Arisan Nusantara: ${winner.name} memenangkan seluruh pot sebesar ${formatRpSimple(pot)}!`,
+              'money'
+            );
+          }
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'swap_position': {
+          const others = getActivePlayers(state).filter((p) => p.id !== player.id);
+          if (others.length === 0) {
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          const target =
+            others.find((p) => p.id === action.payload?.targetPlayerId) ?? others[0];
+          const myPos = player.position;
+          const targetPos = target.position;
+          player.position = targetPos;
+          target.position = myPos;
+
+          events.push({
+            type: 'PAWN_MOVED',
+            playerId: player.id,
+            from: myPos,
+            to: targetPos,
+            path: [targetPos],
+            passedGo: false,
+            instant: true,
+          });
+          events.push({
+            type: 'PAWN_MOVED',
+            playerId: target.id,
+            from: targetPos,
+            to: myPos,
+            path: [myPos],
+            passedGo: false,
+            instant: true,
+          });
+          events.push({
+            type: 'BANNER',
+            title: 'Tukar Posisi!',
+            subtitle: `${player.name} ↔ ${target.name} bertukar lokasi di papan`,
+            tone: 'sky',
+          });
+          pushLog(
+            state,
+            `${player.name} bertukar posisi pion dengan ${target.name} (${BOARD_TILES[targetPos].shortName} ↔ ${BOARD_TILES[myPos].shortName}).`,
+            'card'
+          );
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'gotong_royong': {
+          if (state.settings.enableTeams && player.teamId) {
+            const teammates = getActivePlayers(state).filter((p) => p.teamId === player.teamId);
+            for (const member of teammates) {
+              member.cash += effect.teamBonus;
+              events.push({
+                type: 'CASH_CHANGE',
+                playerId: member.id,
+                delta: effect.teamBonus,
+                reason: 'Gotong Royong Tim',
+                counterpartyId: 'bank',
+              });
+            }
+            events.push({
+              type: 'BANNER',
+              title: 'Gotong Royong Tim!',
+              subtitle: `Semua anggota Tim ${player.teamId} masing-masing menerima ${formatRpSimple(effect.teamBonus)}`,
+              tone: 'emerald',
+            });
+            pushLog(
+              state,
+              `Gotong Royong: setiap anggota Tim ${player.teamId} menerima ${formatRpSimple(effect.teamBonus)}!`,
+              'money'
+            );
+          } else {
+            const sideIndex = Math.floor(player.position / 10);
+            const sideStart = sideIndex * 10;
+            const sideEnd = sideStart + 9;
+            let opponentTilesOnSide = 0;
+            for (let id = sideStart; id <= sideEnd; id++) {
+              const prop = state.properties[id];
+              if (prop && prop.ownerId !== player.id) {
+                opponentTilesOnSide += 1;
+              }
+            }
+            const bonus = Math.max(1, opponentTilesOnSide) * effect.perOpponentTile;
+            player.cash += bonus;
             events.push({
               type: 'CASH_CHANGE',
               playerId: player.id,
-              delta: state.settings.goSalary,
-              reason: 'Gaji Lewat MULAI',
+              delta: bonus,
+              reason: 'Gotong Royong Komunitas',
               counterpartyId: 'bank',
             });
+            pushLog(
+              state,
+              `Gotong Royong: ${player.name} menerima ${formatRpSimple(bonus)} (${opponentTilesOnSide} properti lawan di sisi papan ini).`,
+              'money'
+            );
           }
-          resolveLanding(state, events, player);
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'flash_auction': {
+          const unowned = getUnownedPurchasableTiles(state);
+          if (unowned.length === 0) {
+            player.cash += effect.fallbackCash;
+            events.push({
+              type: 'CASH_CHANGE',
+              playerId: player.id,
+              delta: effect.fallbackCash,
+              reason: 'Kompensasi Lelang Kilat',
+              counterpartyId: 'bank',
+            });
+            pushLog(
+              state,
+              `Semua lahan sudah dimiliki — ${player.name} menerima kompensasi ${formatRpSimple(effect.fallbackCash)}.`,
+              'money'
+            );
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          const pickedIdx =
+            action.payload?.tileId !== undefined
+              ? unowned.findIndex((t) => t.id === action.payload?.tileId)
+              : Math.floor(Math.random() * unowned.length);
+          const tile = unowned[pickedIdx >= 0 ? pickedIdx : 0];
+          const openingBid = Math.max(
+            AUCTION_MIN_INCREMENT,
+            Math.round(((tile.price ?? 0) * effect.discountRatio) / AUCTION_MIN_INCREMENT) *
+              AUCTION_MIN_INCREMENT
+          );
+          events.push({
+            type: 'BANNER',
+            title: 'Lelang Kilat Lahan Negara!',
+            subtitle: `${tile.name} dilelang mulai ${formatRpSimple(openingBid)} (50%)!`,
+            tone: 'gold',
+          });
+          startAuction(state, events, tile.id, openingBid);
+          return { state, events };
+        }
+
+        case 'startup_dice': {
+          const roll =
+            action.payload?.diceRoll !== undefined
+              ? Math.max(1, Math.min(6, Math.floor(action.payload.diceRoll)))
+              : Math.floor(Math.random() * 6) + 1;
+          if (roll <= 2) {
+            events.push({
+              type: 'BANNER',
+              title: `Dadu Startup: ${roll} · Burn Rate!`,
+              subtitle: `${player.name} menanggung rugi ${formatRpSimple(effect.lossAmount)}`,
+              tone: 'crimson',
+            });
+            const paid = chargePlayer(
+              state,
+              events,
+              player,
+              'bank',
+              effect.lossAmount,
+              `Rugi Investasi Startup (Dadu ${roll})`,
+              { addToFreeParking: true }
+            );
+            if (paid) finishLandingStep(state, events);
+            return { state, events };
+          }
+          const reward = roll <= 4 ? effect.midGain : effect.jackpotGain;
+          player.cash += reward;
+          events.push({
+            type: 'CASH_CHANGE',
+            playerId: player.id,
+            delta: reward,
+            reason: roll >= 5 ? `IPO Unicorn (Dadu ${roll})` : `Balik Modal Startup (Dadu ${roll})`,
+            counterpartyId: 'bank',
+          });
+          events.push({
+            type: 'BANNER',
+            title: roll >= 5 ? `Dadu Startup: ${roll} · IPO SUKSES!` : `Dadu Startup: ${roll} · Balik Modal`,
+            subtitle: `${player.name} meraih ${formatRpSimple(reward)}!`,
+            tone: roll >= 5 ? 'gold' : 'emerald',
+          });
+          pushLog(
+            state,
+            `Investasi Startup Unicorn (dadu ${roll}): ${player.name} menerima ${formatRpSimple(reward)}!`,
+            'money'
+          );
+          finishLandingStep(state, events);
+          return { state, events };
+        }
+
+        case 'choice_bpn_dispute': {
+          const eligible = getEligibleBpnDisputeTiles(state, player.id);
+          if (eligible.length === 0) {
+            pushLog(state, `Berkas ${player.name} aman — tidak ada properti kosong yang bersengketa.`, 'info');
+            finishLandingStep(state, events);
+            return { state, events };
+          }
+          if (action.payload?.option === 'A') {
+            const paid = chargePlayer(
+              state,
+              events,
+              player,
+              'bank',
+              effect.adminFee,
+              'Biaya Administrasi Sengketa BPN',
+              { addToFreeParking: true }
+            );
+            if (paid) finishLandingStep(state, events);
+            return { state, events };
+          }
+          // Option B: 1 random empty property gets mortgaged temporarily (no cash received)
+          const idx =
+            action.payload?.tileId !== undefined
+              ? eligible.findIndex((t) => t.id === action.payload?.tileId)
+              : Math.floor(Math.random() * eligible.length);
+          const victimTile = eligible[idx >= 0 ? idx : 0];
+          state.properties[victimTile.id].mortgaged = true;
+          events.push({
+            type: 'PROPERTY_MORTGAGED',
+            playerId: player.id,
+            tileId: victimTile.id,
+            mortgaged: true,
+          });
+          events.push({
+            type: 'BANNER',
+            title: 'Sengketa Sertifikat BPN!',
+            subtitle: `${victimTile.name} terkena hipotek sementara hingga ditebus`,
+            tone: 'crimson',
+          });
+          pushLog(
+            state,
+            `Sengketa BPN: ${victimTile.name} milik ${player.name} terkena hipotek sementara.`,
+            'alert'
+          );
+          finishLandingStep(state, events);
           return { state, events };
         }
       }
@@ -1148,19 +2010,26 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       if (!allowedPhases.includes(state.phase) || action.playerId !== current.id) {
         return { state: prevState, events: [], error: 'Bangun rumah hanya bisa dilakukan di giliranmu.' };
       }
-      const check = canBuildHouse(state, action.playerId, action.tileId);
+      const wantsSubsidy = Boolean(action.useSubsidy && (current.powerCards ?? []).includes('kpr_subsidy'));
+      const check = canBuildHouse(state, action.playerId, action.tileId, wantsSubsidy);
       if (!check.allowed) {
         return { state: prevState, events: [], error: check.reason };
       }
 
       const tile = BOARD_TILES[action.tileId];
       const prop = state.properties[action.tileId];
-      const cost = tile.houseCost!;
+      const cost = getEffectiveHouseCost(state, current.id, tile, wantsSubsidy);
+
+      if (wantsSubsidy) {
+        consumePowerCard(current, 'kpr_subsidy');
+      }
 
       current.cash -= cost;
       prop.houses += 1;
       current.stats.housesBuilt += 1;
-      state.hasBuiltThisTurn = true;
+      if (!state.builtTilesThisTurn.includes(tile.id)) {
+        state.builtTilesThisTurn.push(tile.id);
+      }
       state.buildableTileIdThisTurn = null;
 
       events.push({
@@ -1178,7 +2047,7 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       });
       pushLog(
         state,
-        `${current.name} membangun ${prop.houses === 5 ? 'Hotel' : `Rumah ke-${prop.houses}`} di ${tile.name}.`,
+        `${current.name} membangun ${prop.houses === 5 ? 'Hotel' : `Rumah ke-${prop.houses}`} di ${tile.name}${wantsSubsidy ? ' (Subsidi KPR -50%)' : ''}.`,
         'property'
       );
       return { state, events };
@@ -1305,13 +2174,17 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       if (!allowedPhases.includes(state.phase) || action.playerId !== current.id) {
         return { state: prevState, events: [], error: 'Tebus hipotek hanya bisa dilakukan di giliranmu.' };
       }
-      const check = canUnmortgage(state, action.playerId, action.tileId);
+      const wantsSubsidy = Boolean(action.useSubsidy && (current.powerCards ?? []).includes('kpr_subsidy'));
+      const check = canUnmortgage(state, action.playerId, action.tileId, wantsSubsidy);
       if (!check.allowed) {
         return { state: prevState, events: [], error: check.reason };
       }
 
       const tile = BOARD_TILES[action.tileId];
-      const cost = getUnmortgageCost(tile);
+      const cost = getUnmortgageCost(tile, wantsSubsidy);
+      if (wantsSubsidy) {
+        consumePowerCard(current, 'kpr_subsidy');
+      }
       current.cash -= cost;
       state.properties[action.tileId].mortgaged = false;
 
@@ -1328,7 +2201,11 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
         tileId: tile.id,
         mortgaged: false,
       });
-      pushLog(state, `${current.name} menebus hipotek ${tile.name} (-${formatRpSimple(cost)}).`, 'property');
+      pushLog(
+        state,
+        `${current.name} menebus hipotek ${tile.name} (-${formatRpSimple(cost)}${wantsSubsidy ? ', Subsidi KPR 0%' : ''}).`,
+        'property'
+      );
       return { state, events };
     }
 
@@ -1589,6 +2466,8 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
             }
           }
           creditor.jailFreeCards.push(...debtor.jailFreeCards);
+          if (!creditor.powerCards) creditor.powerCards = [];
+          creditor.powerCards.push(...(debtor.powerCards ?? []));
         }
       } else {
         // Return all properties to bank
@@ -1598,15 +2477,19 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
             delete state.properties[id];
           }
         }
-        // Return jail cards to deck
+        // Return jail cards & rare hostile takeover card to deck
         for (const deck of debtor.jailFreeCards) {
           if (deck === 'chance') state.chanceDeck.push('ks_7');
           else state.communityDeck.push('du_5');
+        }
+        for (const pc of debtor.powerCards ?? []) {
+          if (pc === 'hostile_takeover') state.chanceDeck.push('ks_c4');
         }
       }
 
       debtor.cash = 0;
       debtor.jailFreeCards = [];
+      debtor.powerCards = [];
       debtor.bankrupt = true;
       debtor.bankruptOrder = alreadyBankruptCount + 1;
       state.debt = null;

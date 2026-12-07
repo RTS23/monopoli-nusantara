@@ -394,18 +394,41 @@ const AssetDeedCard: React.FC<AssetDeedCardProps> = ({
                     </>
                   ) : (
                     !debtMode && (
-                      <button
-                        type="button"
-                        disabled={!unmortgageCheck.allowed}
-                        title={unmortgageCheck.reason ?? 'Tebus hipotek'}
-                        onClick={() =>
-                          onDispatch({ type: 'UNMORTGAGE_PROPERTY', playerId: ownerId, tileId })
-                        }
-                        className="atelier-btn px-2.5 py-1.5 rounded-lg bg-[#E4EFE9] disabled:opacity-35 text-[#1F3A2E] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
-                      >
-                        <Unlock className="w-3 h-3" />
-                        Tebus (-{formatRupiahShort(getUnmortgageCost(tile))})
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          disabled={!unmortgageCheck.allowed}
+                          title={unmortgageCheck.reason ?? 'Tebus hipotek'}
+                          onClick={() =>
+                            onDispatch({ type: 'UNMORTGAGE_PROPERTY', playerId: ownerId, tileId })
+                          }
+                          className="atelier-btn px-2.5 py-1.5 rounded-lg bg-[#E4EFE9] disabled:opacity-35 text-[#1F3A2E] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+                        >
+                          <Unlock className="w-3 h-3" />
+                          Tebus (-{formatRupiahShort(getUnmortgageCost(tile))})
+                        </button>
+                        {(state.players.find((p) => p.id === ownerId)?.powerCards ?? []).includes(
+                          'kpr_subsidy'
+                        ) && (
+                          <button
+                            type="button"
+                            disabled={!canUnmortgage(state, ownerId, tileId, true).allowed}
+                            title="Pakai Subsidi KPR 0% (tanpa bunga 10%)"
+                            onClick={() =>
+                              onDispatch({
+                                type: 'UNMORTGAGE_PROPERTY',
+                                playerId: ownerId,
+                                tileId,
+                                useSubsidy: true,
+                              })
+                            }
+                            className="atelier-btn px-2 py-1.5 rounded-lg bg-[#EFE7D4] border-[#C5A467] disabled:opacity-35 text-[#6E5329] font-semibold text-[10.5px] flex items-center gap-1 cursor-pointer"
+                          >
+                            <Unlock className="w-3 h-3" />
+                            Subsidi 0% (-{formatRupiahShort(getUnmortgageCost(tile, true))})
+                          </button>
+                        )}
+                      </>
                     )
                   )}
                 </div>

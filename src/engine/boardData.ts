@@ -1,4 +1,14 @@
-import { ColorGroup, GameCard, GameSettings, TeamId, TileData, TokenDefinition } from './types';
+import {
+  CardDeckMode,
+  CardDeckType,
+  ColorGroup,
+  GameCard,
+  GameSettings,
+  PowerCardType,
+  TeamId,
+  TileData,
+  TokenDefinition,
+} from './types';
 
 export const DEFAULT_SETTINGS: GameSettings = {
   startingCash: 15_000_000,
@@ -6,8 +16,43 @@ export const DEFAULT_SETTINGS: GameSettings = {
   freeParkingJackpot: false,
   enableAuctions: true,
   enableTeams: false,
+  cardDeckMode: 'creative',
   maxHousesBank: 32,
   maxHotelsBank: 12,
+};
+
+export const POWER_CARD_META: Record<
+  PowerCardType,
+  { id: PowerCardType; name: string; shortName: string; description: string; colorHex: string }
+> = {
+  rent_waiver: {
+    id: 'rent_waiver',
+    name: 'Voucher Bebas Sewa',
+    shortName: 'Bebas Sewa',
+    description: 'Pakai saat mendarat di properti lawan untuk bebas sewa 1×.',
+    colorHex: '#1F3A2E',
+  },
+  hostile_takeover: {
+    id: 'hostile_takeover',
+    name: 'Surat Akuisisi Paksa',
+    shortName: 'Akuisisi Paksa',
+    description: 'Beli paksa kota kosong lawan (1,5× harga dasar, atau 2× jika komplek) saat mendarat di sana.',
+    colorHex: '#8F2D2D',
+  },
+  kpr_subsidy: {
+    id: 'kpr_subsidy',
+    name: 'Subsidi KPR 0%',
+    shortName: 'Subsidi KPR',
+    description: 'Tebus 1 hipotek tanpa bunga 10%, atau diskon 50% biaya bangun 1 rumah/hotel.',
+    colorHex: '#8C6D3F',
+  },
+  sacred_dice: {
+    id: 'sacred_dice',
+    name: 'Dadu Keramat',
+    shortName: 'Dadu Keramat',
+    description: 'Pilih maju tepat 1–6 langkah sesuai keinginan sebelum melempar dadu.',
+    colorHex: '#23395D',
+  },
 };
 
 export const TEAM_META: Record<
@@ -737,8 +782,190 @@ export const CHANCE_CARDS: GameCard[] = [
   },
 ];
 
+export const CREATIVE_COMMUNITY_CARDS: GameCard[] = [
+  {
+    id: 'du_c1',
+    deck: 'community',
+    badge: 'Pilihan Taktis',
+    title: 'Proposal Revitalisasi Kota',
+    description: 'Pilih: bangun 1 Rumah Joglo GRATIS di salah satu propertimu, atau cairkan dana tunai Rp 1.200.000.',
+    effect: { type: 'choice_revitalize', cashAmount: 1_200_000 },
+  },
+  {
+    id: 'du_c2',
+    deck: 'community',
+    badge: 'Pilihan Taktis',
+    title: 'Audit Pajak vs Donasi Sosial',
+    description: 'Pilih: bayar 10% uang tunaimu ke Bank, atau bagikan Rp 400.000 kepada setiap pemain aktif lainnya.',
+    effect: { type: 'choice_audit_donation', taxPercent: 10, donationPerPlayer: 400_000 },
+  },
+  {
+    id: 'du_c3',
+    deck: 'community',
+    badge: 'Kartu Simpan',
+    title: 'Subsidi KPR · Bunga 0%',
+    description: 'Simpan kartu ini! Gunakan untuk menebus 1 hipotek tanpa bunga 10%, atau diskon 50% biaya bangun rumah/hotel berikutnya.',
+    effect: { type: 'grant_power_card', cardType: 'kpr_subsidy' },
+  },
+  {
+    id: 'du_c4',
+    deck: 'community',
+    badge: 'Event Papan',
+    title: 'Musim Mudik & Libur Panjang',
+    description: 'Aktif 1 putaran penuh: seluruh sewa Transportasi naik 2× lipat, dan lewat MULAI mendapat bonus THR +Rp 500.000!',
+    effect: { type: 'board_event', kind: 'musim_mudik', rounds: 1 },
+  },
+  {
+    id: 'du_c5',
+    deck: 'community',
+    badge: 'Event Papan',
+    title: 'Pemadaman Bergilir & Krisis Energi',
+    description: 'Aktif 1 putaran penuh: PLN & PDAM tidak menagih sewa sementara, dan biaya bangun rumah/hotel diskon 25%!',
+    effect: { type: 'board_event', kind: 'krisis_energi', rounds: 1 },
+  },
+  {
+    id: 'du_c6',
+    deck: 'community',
+    badge: 'Dinamika Sosial',
+    title: 'Pajak Progresif Konglomerat',
+    description: 'Pemain dengan kas terbanyak di meja menyumbang Rp 1.000.000 kepada pemain dengan kas paling sedikit.',
+    effect: { type: 'wealth_redistribution', amount: 1_000_000 },
+  },
+  {
+    id: 'du_c7',
+    deck: 'community',
+    badge: 'Dinamika Sosial',
+    title: 'Gotong Royong Komunitas',
+    description: 'Terima Rp 300.000 untuk tiap properti lawan di sisi papan yang sama (atau Rp 750.000 untukmu & rekan satu tim di Mode Tim!).',
+    effect: { type: 'gotong_royong', perOpponentTile: 300_000, teamBonus: 750_000 },
+  },
+];
+
+export const CREATIVE_CHANCE_CARDS: GameCard[] = [
+  {
+    id: 'ks_c1',
+    deck: 'chance',
+    badge: 'Pilihan Taktis',
+    title: 'Tawaran Investor Asing',
+    description: 'Pilih: terima hibah cepat Rp 1.000.000 sekarang, atau terbang ke kota kosong mana saja di papan!',
+    effect: { type: 'choice_investor', grantAmount: 1_000_000 },
+  },
+  {
+    id: 'ks_c2',
+    deck: 'chance',
+    badge: 'Pilihan Taktis',
+    title: 'Tiket Pesawat Mendadak',
+    description: 'Pilih: terbang ke Stasiun, Pelabuhan, atau Bandara pilihanmu (lewat MULAI dapat gaji), atau ambil refund Rp 750.000.',
+    effect: { type: 'choice_flight', refundAmount: 750_000 },
+  },
+  {
+    id: 'ks_c3',
+    deck: 'chance',
+    badge: 'Kartu Simpan',
+    title: 'Voucher Bebas Sewa (Tamu Kehormatan)',
+    description: 'Simpan kartu ini! Pakai saat mendarat di properti lawan untuk bebas sewa 1×.',
+    effect: { type: 'grant_power_card', cardType: 'rent_waiver' },
+  },
+  {
+    id: 'ks_c4',
+    deck: 'chance',
+    badge: 'Kartu Langka',
+    title: 'Surat Kuasa Akuisisi Paksa',
+    description: 'Simpan kartu ini! Saat mendarat di kota lawan yang belum dibangun, kamu boleh membelinya paksa seharga 1,5× harga dasar (2× jika komplek).',
+    effect: { type: 'grant_power_card', cardType: 'hostile_takeover' },
+  },
+  {
+    id: 'ks_c5',
+    deck: 'chance',
+    badge: 'Kartu Simpan',
+    title: 'Dadu Keramat (Kontrol Langkah)',
+    description: 'Simpan kartu ini! Sebelum lempar dadu di giliranmu, kamu bisa memilih maju tepat 1–6 langkah sesuai keinginan.',
+    effect: { type: 'grant_power_card', cardType: 'sacred_dice' },
+  },
+  {
+    id: 'ks_c6',
+    deck: 'chance',
+    badge: 'Event Papan',
+    title: 'Festival Wisata Nusantara',
+    description: 'Pilih 1 komplek warna di papan — tarif sewa seluruh kota di komplek tersebut naik +50% selama 2 putaran!',
+    effect: { type: 'board_event', kind: 'festival_wisata', rounds: 2, requiresGroupPick: true },
+  },
+  {
+    id: 'ks_c7',
+    deck: 'chance',
+    badge: 'Event Papan',
+    title: 'Hari Bebas Kendaraan (CFD)',
+    description: 'Aktif 1 putaran: singgah di Parkir Bebas atau Penjara (Cuma Lewat) dapat insentif Rp 500.000, namun dadu kembar tidak memberi lemparan ekstra.',
+    effect: { type: 'board_event', kind: 'car_free_day', rounds: 1 },
+  },
+  {
+    id: 'ks_c8',
+    deck: 'chance',
+    badge: 'Dinamika Sosial',
+    title: 'Arisan Nusantara',
+    description: 'Semua pemain aktif menyetor Rp 500.000 ke pot meja, lalu 1 pemenang diundi acak untuk memborong seluruh pot!',
+    effect: { type: 'arisan_pot', ante: 500_000 },
+  },
+  {
+    id: 'ks_c9',
+    deck: 'chance',
+    badge: 'Manuver Posisi',
+    title: 'Tukar Posisi (Salah Naik Kereta)',
+    description: 'Pilih 1 pemain lawan dan tukar posisi pion kalian di papan secara instan (tanpa memicu sewa)!',
+    effect: { type: 'swap_position' },
+  },
+  {
+    id: 'ks_c10',
+    deck: 'chance',
+    badge: 'Risiko Tinggi',
+    title: 'Lelang Kilat Lahan Negara',
+    description: 'Bank langsung melelang 1 kota kosong acak di papan dengan harga buka 50% dari harga normal!',
+    effect: { type: 'flash_auction', discountRatio: 0.5, fallbackCash: 500_000 },
+  },
+  {
+    id: 'ks_c11',
+    deck: 'chance',
+    badge: 'Risiko Tinggi',
+    title: 'Investasi Startup Unicorn',
+    description: 'Lempar 1 dadu khusus: angka 1–2 rugi Rp 1.000.000 · angka 3–4 balik modal +Rp 500.000 · angka 5–6 IPO +Rp 2.500.000!',
+    effect: { type: 'startup_dice', lossAmount: 1_000_000, midGain: 500_000, jackpotGain: 2_500_000 },
+  },
+  {
+    id: 'ks_c12',
+    deck: 'chance',
+    badge: 'Risiko Tinggi',
+    title: 'Sertifikat Ganda (Sengketa BPN)',
+    description: 'Bayar biaya administrasi cepat Rp 750.000 agar aman, atau 1 properti kosong acakmu terkena hipotek sementara!',
+    effect: { type: 'choice_bpn_dispute', adminFee: 750_000 },
+  },
+];
+
+const CREATIVE_CLASSIC_COMMUNITY_IDS = new Set([
+  'du_1', 'du_2', 'du_4', 'du_5', 'du_6', 'du_7', 'du_12', 'du_15', 'du_16',
+]);
+const CREATIVE_CLASSIC_CHANCE_IDS = new Set([
+  'ks_1', 'ks_4', 'ks_5', 'ks_7', 'ks_8', 'ks_9', 'ks_10', 'ks_13',
+]);
+
+export function getDeckCardIds(deck: CardDeckType, mode: CardDeckMode = 'creative'): string[] {
+  if (mode === 'classic') {
+    return (deck === 'chance' ? CHANCE_CARDS : COMMUNITY_CARDS).map((c) => c.id);
+  }
+  if (deck === 'chance') {
+    const classicPick = CHANCE_CARDS.filter((c) => CREATIVE_CLASSIC_CHANCE_IDS.has(c.id));
+    return [...classicPick, ...CREATIVE_CHANCE_CARDS].map((c) => c.id);
+  }
+  const classicPick = COMMUNITY_CARDS.filter((c) => CREATIVE_CLASSIC_COMMUNITY_IDS.has(c.id));
+  return [...classicPick, ...CREATIVE_COMMUNITY_CARDS].map((c) => c.id);
+}
+
 export const ALL_CARDS_BY_ID: Record<string, GameCard> = Object.fromEntries(
-  [...COMMUNITY_CARDS, ...CHANCE_CARDS].map((c) => [c.id, c])
+  [
+    ...COMMUNITY_CARDS,
+    ...CHANCE_CARDS,
+    ...CREATIVE_COMMUNITY_CARDS,
+    ...CREATIVE_CHANCE_CARDS,
+  ].map((c) => [c.id, c])
 );
 
 export const GROUP_TILE_IDS: Record<ColorGroup, number[]> = {

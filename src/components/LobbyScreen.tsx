@@ -605,7 +605,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
 
               {/* Refined House Rules Strip */}
-              <div className="p-3.5 rounded-xl bg-[#F3EDE2]/75 border border-[#1D1A16]/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-[#F3EDE2]/75 border border-[#1D1A16]/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
                 <div>
                   <label className="text-[10.5px] font-semibold uppercase tracking-wider text-[#6E655B] block mb-1">
                     Modal Awal
@@ -621,6 +621,36 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     <option value={15_000_000}>{formatRupiah(15_000_000)} (Standar)</option>
                     <option value={20_000_000}>{formatRupiah(20_000_000)} (Santai)</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="text-[10.5px] font-semibold uppercase tracking-wider text-[#6E655B] block mb-1">
+                    Dek Kartu
+                  </label>
+                  <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#E7E0D3] border border-[#1D1A16]/10 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setSettings((s) => ({ ...s, cardDeckMode: 'creative' }))}
+                      className={`py-1 rounded-md cursor-pointer transition-all ${
+                        (settings.cardDeckMode ?? 'creative') === 'creative'
+                          ? 'bg-[#2C241D] text-[#FAF7F1] shadow-xs'
+                          : 'text-[#5C5349]'
+                      }`}
+                    >
+                      Kreatif
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettings((s) => ({ ...s, cardDeckMode: 'classic' }))}
+                      className={`py-1 rounded-md cursor-pointer transition-all ${
+                        settings.cardDeckMode === 'classic'
+                          ? 'bg-[#FAF7F1] text-[#1D1A16] shadow-xs'
+                          : 'text-[#5C5349]'
+                      }`}
+                    >
+                      Klasik
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -796,6 +826,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         }`}
                       >
                         Pilih Tim (A/B)
+                      </button>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 p-0.5 rounded-lg bg-[#E7E0D3] border border-[#1D1A16]/10 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setSettings((s) => ({ ...s, cardDeckMode: 'creative' }))}
+                        className={`py-1 rounded-md cursor-pointer transition-all ${
+                          (settings.cardDeckMode ?? 'creative') === 'creative'
+                            ? 'bg-[#2C241D] text-[#FAF7F1] shadow-xs'
+                            : 'text-[#5C5349]'
+                        }`}
+                      >
+                        Dek Kreatif
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSettings((s) => ({ ...s, cardDeckMode: 'classic' }))}
+                        className={`py-1 rounded-md cursor-pointer transition-all ${
+                          settings.cardDeckMode === 'classic'
+                            ? 'bg-[#FAF7F1] text-[#1D1A16] shadow-xs'
+                            : 'text-[#5C5349]'
+                        }`}
+                      >
+                        Dek Klasik
                       </button>
                     </div>
                   </div>
