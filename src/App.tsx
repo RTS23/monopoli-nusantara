@@ -71,15 +71,27 @@ export default function App() {
   const [myPeerId, setMyPeerId] = useState('');
   const initialRoomCode = useMemo(() => getInitialRoomParam(), []);
 
-  // Latest state refs for callbacks
+  // Latest state refs for callbacks (prevents stale closures in P2P WebRTC handlers)
   const gameStateRef = useRef<GameState | null>(null);
   const onlineLobbyRef = useRef<OnlineLobbyState | null>(null);
+  const modeRef = useRef<'local' | 'online'>(mode);
+  const isOnlineHostRef = useRef<boolean>(isOnlineHost);
+  const myPeerIdRef = useRef<string>(myPeerId);
   useEffect(() => {
     gameStateRef.current = gameState;
   }, [gameState]);
   useEffect(() => {
     onlineLobbyRef.current = onlineLobby;
   }, [onlineLobby]);
+  useEffect(() => {
+    modeRef.current = mode;
+  }, [mode]);
+  useEffect(() => {
+    isOnlineHostRef.current = isOnlineHost;
+  }, [isOnlineHost]);
+  useEffect(() => {
+    myPeerIdRef.current = myPeerId;
+  }, [myPeerId]);
 
   // 3D Animation states
   const [displayPositions, setDisplayPositions] = useState<Record<string, number>>({});
@@ -423,7 +435,7 @@ export default function App() {
               const isLocalHuman =
                 lander &&
                 !lander.isBot &&
-                (mode === 'local' || lander.peerId === myPeerId);
+                (modeRef.current === 'local' || lander.peerId === myPeerIdRef.current);
               if (isLocalHuman) {
                 soundEngine.playTileSelect();
                 setBuildPopoutTileId(ev.tileId);
@@ -615,9 +627,10 @@ export default function App() {
         setDisplayPositions(preMap);
       }
 
+      gameStateRef.current = nextState;
       setGameState(nextState);
 
-      if (mode === 'local') {
+      if (modeRef.current === 'local') {
         if (nextState.phase === 'GAME_OVER') {
           clearLocalGame();
           setHasSavedGame(false);
@@ -625,33 +638,49 @@ export default function App() {
           saveLocalGame(nextState);
           setHasSavedGame(true);
         }
-      } else if (broadcastIfHost && isOnlineHost && p2pRef.current) {
+      } else if (broadcastIfHost && p2pRef.current?.role === 'host') {
         p2pRef.current.broadcast({ type: 'GAME_SYNC', state: nextState, events });
       }
 
       void playEventsSequentially(nextState, events);
     },
-    [isOnlineHost, mode, playEventsSequentially]
+    [playEventsSequentially]
   );
+
+  const commitResultRef = useRef(commitResult);
+  const showTempBannerRef = useRef(showTempBanner);
+  useEffect(() => {
+    commitResultRef.current = commitResult;
+  }, [commitResult]);
+  useEffect(() => {
+    showTempBannerRef.current = showTempBanner;
+  }, [showTempBanner]);
 
   const dispatchAction = useCallback(
     (action: GameAction) => {
       const current = gameStateRef.current;
       if (!current) return;
 
-      if (mode === 'online' && !isOnlineHost) {
-        p2pRef.current?.sendToHost({ type: 'ACTION_REQUEST', action });
+      if (modeRef.current === 'online' && p2pRef.current?.role !== 'host') {
+        const sent = p2pRef.current?.sendToHost({ type: 'ACTION_REQUEST', action });
+        if (!sent) {
+          showTempBannerRef.current(
+            'Koneksi Terputus',
+            'Tidak dapat mengirim aksi ke Host Room.',
+            'crimson'
+          );
+        }
         return;
       }
 
       const result = applyGameAction(current, action);
       if (result.error) {
-        showTempBanner('Aksi Tidak Valid', result.error, 'crimson');
+        showTempBannerRef.current('Aksi Tidak Valid', result.error, 'crimson');
         return;
       }
-      commitResult(result.state, result.events, true);
+      commitResultRef.current(result.state, result.events, true);
     },
-    [commitResult, isOnlineHost, mode, showTempBanner]
+    []
   );
 
   const ensureP2P = useCallback(() => {
@@ -676,8 +705,8 @@ export default function App() {
                 type: 'CONVERT_TO_BOT',
                 playerId: disconnectedPlayer.id,
               });
-              commitResult(res.state, res.events, true);
-              showTempBanner(
+              commitResultRef.current(res.state, res.events, true);
+              showTempBannerRef.current(
                 `${disconnectedPlayer.name} Terputus`,
                 'Diambil alih otomatis oleh Bot AI agar permainan tetap lanjut',
                 'gold'
@@ -688,6 +717,7 @@ export default function App() {
               ...lobby,
               players: lobby.players.filter((p) => p.peerId !== peerId),
             };
+            onlineLobbyRef.current = updated;
             setOnlineLobby(updated);
             p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
           }
@@ -730,6 +760,7 @@ export default function App() {
               ...lobby,
               players: [...lobby.players.filter((p) => p.peerId !== fromPeerId), joinedPlayer],
             };
+            onlineLobbyRef.current = updated;
             setOnlineLobby(updated);
             p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
           } else if (msg.type === 'UPDATE_PLAYER') {
@@ -746,6 +777,7 @@ export default function App() {
                   : p
               ),
             };
+            onlineLobbyRef.current = updated;
             setOnlineLobby(updated);
             p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
           } else if (msg.type === 'ACTION_REQUEST') {
@@ -761,7 +793,7 @@ export default function App() {
 
             const res = applyGameAction(activeGame, msg.action);
             if (!res.error) {
-              commitResult(res.state, res.events, true);
+              commitResultRef.current(res.state, res.events, true);
             } else {
               p2pRef.current.sendToPeer(fromPeerId, {
                 type: 'ERROR_NOTICE',
@@ -771,19 +803,22 @@ export default function App() {
           }
         } else {
           if (msg.type === 'LOBBY_SYNC') {
+            onlineLobbyRef.current = msg.lobby;
             setOnlineLobby(msg.lobby);
           } else if (msg.type === 'GAME_SYNC') {
+            modeRef.current = 'online';
+            isOnlineHostRef.current = false;
             setMode('online');
-            commitResult(msg.state, msg.events, false);
+            commitResultRef.current(msg.state, msg.events, false);
           } else if (msg.type === 'ERROR_NOTICE') {
             setOnlineError(msg.message);
-            showTempBanner('Info Room', msg.message, 'crimson');
+            showTempBannerRef.current('Info Room', msg.message, 'crimson');
           }
         }
       },
     });
     return p2pRef.current;
-  }, [commitResult, showTempBanner]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -856,8 +891,11 @@ export default function App() {
   // Lobby Handlers
   const handleStartLocal = (players: PlayerSetupConfig[], settings: GameSettings) => {
     soundEngine.playUiClick();
+    modeRef.current = 'local';
+    isOnlineHostRef.current = false;
     setMode('local');
     const initial = createInitialGameState(players, settings);
+    gameStateRef.current = initial;
     syncDisplayPositionsFromState(initial);
     syncDisplayCashFromState(initial);
     setGameState(initial);
@@ -874,7 +912,10 @@ export default function App() {
     const saved = loadLocalGame();
     if (!saved) return;
     soundEngine.playUiClick();
+    modeRef.current = 'local';
+    isOnlineHostRef.current = false;
     setMode('local');
+    gameStateRef.current = saved;
     syncDisplayPositionsFromState(saved);
     syncDisplayCashFromState(saved);
     setGameState(saved);
@@ -886,16 +927,21 @@ export default function App() {
     const mgr = ensureP2P();
     try {
       const peerId = await mgr.hostRoom(code);
+      modeRef.current = 'online';
+      isOnlineHostRef.current = true;
+      myPeerIdRef.current = peerId;
       setIsOnlineHost(true);
       setMyPeerId(peerId);
       setMode('online');
-      setOnlineLobby({
+      const nextLobby: OnlineLobbyState = {
         roomCode: code,
         hostPeerId: peerId,
         players: [{ ...hostPlayer, peerId }],
         settings,
         started: false,
-      });
+      };
+      onlineLobbyRef.current = nextLobby;
+      setOnlineLobby(nextLobby);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Gagal membuat room.');
     }
@@ -906,6 +952,9 @@ export default function App() {
     const mgr = ensureP2P();
     try {
       const peerId = await mgr.joinRoom(roomCode, guestPlayer);
+      modeRef.current = 'online';
+      isOnlineHostRef.current = false;
+      myPeerIdRef.current = peerId;
       setIsOnlineHost(false);
       setMyPeerId(peerId);
       setMode('online');
@@ -933,6 +982,7 @@ export default function App() {
       ...onlineLobby,
       players: [...onlineLobby.players, bot],
     };
+    onlineLobbyRef.current = updated;
     setOnlineLobby(updated);
     p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
   };
@@ -943,6 +993,7 @@ export default function App() {
       ...onlineLobby,
       players: onlineLobby.players.filter((p) => p.id !== playerId),
     };
+    onlineLobbyRef.current = updated;
     setOnlineLobby(updated);
     p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
   };
@@ -959,6 +1010,7 @@ export default function App() {
           }))
         : onlineLobby.players,
     };
+    onlineLobbyRef.current = updated;
     setOnlineLobby(updated);
     p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
   };
@@ -970,6 +1022,7 @@ export default function App() {
         ...onlineLobby,
         players: onlineLobby.players.map((p) => (p.id === playerId ? { ...p, teamId } : p)),
       };
+      onlineLobbyRef.current = updated;
       setOnlineLobby(updated);
       p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
     } else {
@@ -982,8 +1035,10 @@ export default function App() {
   const handleStartOnlineGame = () => {
     if (!onlineLobby || !isOnlineHost || onlineLobby.players.length < 2) return;
     const startedLobby: OnlineLobbyState = { ...onlineLobby, started: true };
+    onlineLobbyRef.current = startedLobby;
     setOnlineLobby(startedLobby);
     const initial = createInitialGameState(onlineLobby.players, onlineLobby.settings);
+    gameStateRef.current = initial;
     syncDisplayPositionsFromState(initial);
     syncDisplayCashFromState(initial);
     setGameState(initial);
@@ -994,14 +1049,18 @@ export default function App() {
   const handleExitToLobby = () => {
     animRunIdRef.current += 1;
     setIsAnimating(false);
+    gameStateRef.current = null;
     setGameState(null);
     setAssetPortfolioPlayerId(null);
     setShowTradeModal(false);
     setInspectedTileId(null);
-    if (mode === 'online') {
+    if (modeRef.current === 'online') {
       p2pRef.current?.destroy();
+      onlineLobbyRef.current = null;
       setOnlineLobby(null);
+      isOnlineHostRef.current = false;
       setIsOnlineHost(false);
+      modeRef.current = 'local';
       setMode('local');
     }
     setHasSavedGame(Boolean(loadLocalGame()));

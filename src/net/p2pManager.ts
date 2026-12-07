@@ -168,10 +168,12 @@ export class P2PManager {
     }
   }
 
-  public sendToHost(msg: NetMessage): void {
+  public sendToHost(msg: NetMessage): boolean {
     if (this.hostConn?.open) {
       this.hostConn.send(msg);
+      return true;
     }
+    return false;
   }
 
   public destroy(): void {
