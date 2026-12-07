@@ -890,11 +890,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           const owner = prop ? state.players.find((p) => p.id === prop.ownerId) : null;
           const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
           const liveRent = prop && !prop.mortgaged ? calculateRent(state, tile.id, 7) : 0;
-          const clampedX = Math.min(
-            Math.max(16, hoveredTile.x + 16),
-            typeof window !== 'undefined' ? window.innerWidth - 242 : hoveredTile.x + 16
-          );
-          const clampedY = Math.max(16, hoveredTile.y - 96);
+          const winW = typeof window !== 'undefined' ? window.innerWidth : 1440;
+          const placeLeft = hoveredTile.x > winW - 280;
+          const clampedX = placeLeft
+            ? Math.max(16, hoveredTile.x - 260)
+            : Math.min(Math.max(16, hoveredTile.x + 28), winW - 240);
+          const clampedY = Math.max(16, hoveredTile.y - 124);
 
           return (
             <div

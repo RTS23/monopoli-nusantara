@@ -549,6 +549,13 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     const bundleGeom = new THREE.BoxGeometry(1.74, 0.19, 0.92);
     const billGeom = new THREE.BoxGeometry(1.74, 0.055, 0.92);
     const deedCardGeom = new THREE.BoxGeometry(0.92, 0.026, 1.24);
+    const deedHitGeom = new THREE.BoxGeometry(1.04, 0.36, 1.38);
+    const deedHitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+    });
     const trayBaseGeom = new THREE.BoxGeometry(4.12, 0.095, 3.44);
     const trayRimGeom = new THREE.BoxGeometry(4.24, 0.075, 3.56);
     const labelPlaqueGeom = new THREE.BoxGeometry(3.86, 0.045, 0.84);
@@ -602,6 +609,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       labelTex: THREE.CanvasTexture | null;
       billsGroup: THREE.Group;
       deedsGroup: THREE.Group;
+      deedHitsGroup: THREE.Group;
       deedTextures: THREE.CanvasTexture[];
       deedMaterials: THREE.MeshStandardMaterial[];
       deedsKey: string;
@@ -610,7 +618,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     }
 
     const cashTrayMap = new Map<string, CashTrayEntry>();
-    let clickableDeedMeshes: THREE.Mesh[] = [];
+    let clickableDeedHitMeshes: THREE.Mesh[] = [];
 
     const getPlayerTrayTransform = (
       idx: number,
@@ -670,7 +678,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     const syncCashTrays = (st: GameState | null) => {
       if (!st) {
         cashTraysGroup.visible = false;
-        clickableDeedMeshes = [];
+        clickableDeedHitMeshes = [];
         return;
       }
       cashTraysGroup.visible = true;
@@ -740,7 +748,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           const deedsGroup = new THREE.Group();
           deedsGroup.position.set(0, 0.015, 2.46);
 
-          root.add(rimMesh, baseMesh, labelMesh, billsGroup, deedsGroup);
+          const deedHitsGroup = new THREE.Group();
+          deedHitsGroup.position.set(0, 0.015, 2.46);
+
+          root.add(rimMesh, baseMesh, labelMesh, billsGroup, deedsGroup, deedHitsGroup);
           cashTraysGroup.add(root);
 
           entry = {
@@ -750,6 +761,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             labelTex: null,
             billsGroup,
             deedsGroup,
+            deedHitsGroup,
             deedTextures: [],
             deedMaterials: [],
             deedsKey: '',
@@ -874,6 +886,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         if (entry.deedsKey !== deedsSig) {
           entry.deedsKey = deedsSig;
           entry.deedsGroup.clear();
+          entry.deedHitsGroup.clear();
           for (const dt of entry.deedTextures) dt.dispose();
           for (const dm of entry.deedMaterials) dm.dispose();
           entry.deedTextures = [];
@@ -931,17 +944,24 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
                 faceMat,
               };
               entry!.deedsGroup.add(cardMesh);
+
+              // Stationary invisible hitbox so hovering NEVER loses contact when the card lifts & tilts!
+              const hitMesh = new THREE.Mesh(deedHitGeom, deedHitMat);
+              hitMesh.position.set(x, y + 0.14, z);
+              hitMesh.rotation.y = fanTilt;
+              hitMesh.userData = { tileId: tid };
+              entry!.deedHitsGroup.add(hitMesh);
             });
           }
         }
       });
 
-      // Refresh clickable tabletop deed meshes list for raycasting
-      clickableDeedMeshes = [];
+      // Refresh stationary clickable/hoverable tabletop deed hitboxes
+      clickableDeedHitMeshes = [];
       for (const entry of cashTrayMap.values()) {
-        for (const child of entry.deedsGroup.children) {
+        for (const child of entry.deedHitsGroup.children) {
           if (child instanceof THREE.Mesh) {
-            clickableDeedMeshes.push(child);
+            clickableDeedHitMeshes.push(child);
           }
         }
       }
@@ -1613,7 +1633,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       if (isLobbyRef.current) return;
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType === 'touch') return;
       updatePointer(e);
       raycaster.setFromCamera(pointer, camera);
 
@@ -1628,7 +1648,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         return;
       }
 
-      const deedHits = raycaster.intersectObjects(clickableDeedMeshes, false);
+      const deedHits = raycaster.intersectObjects(clickableDeedHitMeshes, false);
       if (deedHits.length > 0) {
         const tid = deedHits[0].object.userData.tileId as number;
         hoveredDeedTileId = tid;
@@ -1692,7 +1712,7 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         }
       }
 
-      const deedHits = raycaster.intersectObjects(clickableDeedMeshes, false);
+      const deedHits = raycaster.intersectObjects(clickableDeedHitMeshes, false);
       if (deedHits.length > 0) {
         onSelectTileRef.current?.(deedHits[0].object.userData.tileId as number);
         return;
@@ -1828,29 +1848,29 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           if (typeof ud.baseX !== 'number') continue;
           const isHovered = c === hoveredInTray;
           const sameRowNeighbor = !isHovered && hoveredInTray !== null && ud.row === hRow;
-          const partShift = sameRowNeighbor ? (ud.col < hCol ? -0.22 : 0.22) : 0;
+          const partShift = sameRowNeighbor ? (ud.col < hCol ? -0.28 : 0.28) : 0;
 
           const targetX = (ud.baseX as number) + partShift;
-          const targetY = isHovered ? (ud.baseY as number) + 0.58 : (ud.baseY as number);
-          const targetZ = isHovered ? (ud.baseZ as number) + 0.18 : (ud.baseZ as number);
-          const targetRotX = isHovered ? 0.46 : 0;
+          const targetY = isHovered ? (ud.baseY as number) + 0.85 : (ud.baseY as number);
+          const targetZ = isHovered ? (ud.baseZ as number) + 0.24 : (ud.baseZ as number);
+          const targetRotX = isHovered ? 0.58 : 0;
           const targetRotY = isHovered ? 0 : (ud.baseRotY as number);
-          const targetScale = isHovered ? 1.42 : 1.0;
+          const targetScale = isHovered ? 1.68 : 1.0;
 
-          c.position.x = THREE.MathUtils.lerp(c.position.x, targetX, 0.18);
-          c.position.y = THREE.MathUtils.lerp(c.position.y, targetY, 0.18);
-          c.position.z = THREE.MathUtils.lerp(c.position.z, targetZ, 0.18);
-          c.rotation.x = THREE.MathUtils.lerp(c.rotation.x, targetRotX, 0.18);
-          c.rotation.y = THREE.MathUtils.lerp(c.rotation.y, targetRotY, 0.18);
-          const nextSc = THREE.MathUtils.lerp(c.scale.x, targetScale, 0.18);
+          c.position.x = THREE.MathUtils.lerp(c.position.x, targetX, 0.2);
+          c.position.y = THREE.MathUtils.lerp(c.position.y, targetY, 0.2);
+          c.position.z = THREE.MathUtils.lerp(c.position.z, targetZ, 0.2);
+          c.rotation.x = THREE.MathUtils.lerp(c.rotation.x, targetRotX, 0.2);
+          c.rotation.y = THREE.MathUtils.lerp(c.rotation.y, targetRotY, 0.2);
+          const nextSc = THREE.MathUtils.lerp(c.scale.x, targetScale, 0.2);
           c.scale.setScalar(nextSc);
 
           const fm = ud.faceMat as THREE.MeshStandardMaterial | undefined;
           if (fm) {
             fm.emissiveIntensity = THREE.MathUtils.lerp(
               fm.emissiveIntensity,
-              isHovered ? 0.14 : 0,
-              0.18
+              isHovered ? 0.18 : 0,
+              0.2
             );
           }
         }
@@ -2016,6 +2036,8 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       billGeom.dispose();
       deedCardGeom.dispose();
       deedCardEdgeMat.dispose();
+      deedHitGeom.dispose();
+      deedHitMat.dispose();
       goldIngotGeom.dispose();
       goldCoinGeom.dispose();
       trayBaseGeom.dispose();
