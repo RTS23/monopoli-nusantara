@@ -21,6 +21,7 @@ import {
   BOARD_TILES,
   COLOR_GROUP_META,
   STATION_TILE_IDS,
+  TEAM_META,
   UTILITY_TILE_IDS,
 } from '../../engine/boardData';
 import {
@@ -697,6 +698,14 @@ export const PropertyManagerModal: React.FC<PropertyManagerModalProps> = ({
                       <TokenIcon tokenId={p.tokenId} className="w-3 h-3" />
                     </span>
                     <span className="relative z-10 truncate max-w-[110px]">{p.name}</span>
+                    {state.settings.enableTeams && p.teamId && (
+                      <span
+                        className="relative z-10 px-1.5 py-px rounded text-[9px] font-bold text-[#FAF7F1] uppercase"
+                        style={{ backgroundColor: TEAM_META[p.teamId].hex }}
+                      >
+                        {TEAM_META[p.teamId].shortName}
+                      </span>
+                    )}
                     <span
                       className={`relative z-10 px-1.5 py-px rounded-full font-mono-num text-[10px] ${
                         selected

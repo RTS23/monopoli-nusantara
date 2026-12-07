@@ -12,6 +12,7 @@ import {
   UTILITY_TILE_IDS,
 } from './boardData';
 import {
+  areTeammates,
   calculateRent,
   canBuildHouse,
   canMortgage,
@@ -24,6 +25,7 @@ import {
   getCurrentPlayer,
   getPlayerById,
   getSellPropertyValue,
+  getTeamGameWinner,
   getUnmortgageCost,
   isPurchasableTile,
   ownsFullGroup,
@@ -113,11 +115,12 @@ export function createInitialGameState(
 
   const settings: GameSettings = { ...DEFAULT_SETTINGS, ...customSettings };
 
-  const players: PlayerState[] = playerConfigs.map((cfg) => ({
+  const players: PlayerState[] = playerConfigs.map((cfg, idx) => ({
     id: cfg.id,
     name: cfg.name.trim() || 'Pemain',
     tokenId: cfg.tokenId,
     color: cfg.color,
+    teamId: settings.enableTeams ? cfg.teamId ?? (idx % 2 === 0 ? 'A' : 'B') : undefined,
     isBot: cfg.isBot,
     peerId: cfg.peerId,
     cash: settings.startingCash,
@@ -158,6 +161,7 @@ export function createInitialGameState(
     debt: null,
     freeParkingPool: 0,
     winnerId: null,
+    winnerTeamId: null,
     settings,
     logs: [],
   };
@@ -214,10 +218,11 @@ function sendPlayerToJail(state: GameState, events: GameEvent[], player: PlayerS
 
 function finishLandingStep(state: GameState, events: GameEvent[]) {
   state.specialRentMultiplier = null;
-  const active = getActivePlayers(state);
-  if (active.length <= 1) {
+  const winCheck = getTeamGameWinner(state);
+  if (winCheck.isGameOver) {
     state.phase = 'GAME_OVER';
-    state.winnerId = active[0]?.id ?? null;
+    state.winnerId = winCheck.winnerId;
+    state.winnerTeamId = winCheck.winnerTeamId;
     if (state.winnerId) {
       events.push({ type: 'GAME_WON', winnerId: state.winnerId });
     }
@@ -447,6 +452,16 @@ function resolveLanding(state: GameState, events: GameEvent[], player: PlayerSta
 
       const owner = getPlayerById(state, existing.ownerId);
       if (!owner || owner.bankrupt) {
+        finishLandingStep(state, events);
+        return;
+      }
+
+      if (areTeammates(state, player.id, owner.id)) {
+        pushLog(
+          state,
+          `${player.name} singgah di properti rekan satu tim (${owner.name} · ${tile.name}) — bebas sewa!`,
+          'info'
+        );
         finishLandingStep(state, events);
         return;
       }
@@ -1610,14 +1625,21 @@ export function applyGameAction(prevState: GameState, action: GameAction): Actio
       });
       pushLog(state, `${debtor.name} dinyatakan BANGKRUT!`, 'alert');
 
-      const remaining = getActivePlayers(state);
-      if (remaining.length <= 1) {
+      const winCheck = getTeamGameWinner(state);
+      if (winCheck.isGameOver) {
         state.phase = 'GAME_OVER';
-        state.winnerId = remaining[0]?.id ?? null;
+        state.winnerId = winCheck.winnerId;
+        state.winnerTeamId = winCheck.winnerTeamId;
         if (state.winnerId) {
           const winner = getPlayerById(state, state.winnerId)!;
           events.push({ type: 'GAME_WON', winnerId: winner.id });
-          pushLog(state, `🏆 ${winner.name} memenangkan Monopoli Nusantara!`, 'info');
+          pushLog(
+            state,
+            winCheck.winnerTeamId
+              ? `🏆 Tim ${winCheck.winnerTeamId} memenangkan Monopoli Nusantara!`
+              : `🏆 ${winner.name} memenangkan Monopoli Nusantara!`,
+            'info'
+          );
         }
       } else {
         advanceToNextPlayer(state);

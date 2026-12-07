@@ -20,6 +20,43 @@ export function getActivePlayers(state: GameState): PlayerState[] {
   return state.players.filter((p) => !p.bankrupt);
 }
 
+export function areTeammates(state: GameState, playerIdA: string, playerIdB: string): boolean {
+  if (!state.settings.enableTeams || playerIdA === playerIdB) return false;
+  const a = getPlayerById(state, playerIdA);
+  const b = getPlayerById(state, playerIdB);
+  return Boolean(a?.teamId && b?.teamId && a.teamId === b.teamId);
+}
+
+export function getTeamGameWinner(state: GameState): {
+  isGameOver: boolean;
+  winnerId: string | null;
+  winnerTeamId: 'A' | 'B' | null;
+} {
+  const active = getActivePlayers(state);
+  if (active.length === 0) {
+    return { isGameOver: true, winnerId: null, winnerTeamId: null };
+  }
+  if (!state.settings.enableTeams) {
+    if (active.length <= 1) {
+      return { isGameOver: true, winnerId: active[0].id, winnerTeamId: null };
+    }
+    return { isGameOver: false, winnerId: null, winnerTeamId: null };
+  }
+
+  const remainingTeams = new Set(active.map((p) => p.teamId).filter(Boolean));
+  if (remainingTeams.size <= 1) {
+    const richest = [...active].sort(
+      (a, b) => getPlayerNetWorth(state, b.id) - getPlayerNetWorth(state, a.id)
+    )[0];
+    return {
+      isGameOver: true,
+      winnerId: richest?.id ?? active[0].id,
+      winnerTeamId: (active[0].teamId ?? null) as 'A' | 'B' | null,
+    };
+  }
+  return { isGameOver: false, winnerId: null, winnerTeamId: null };
+}
+
 export function getCurrentPlayer(state: GameState): PlayerState {
   return state.players[state.currentPlayerIndex];
 }

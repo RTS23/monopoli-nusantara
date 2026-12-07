@@ -88,7 +88,20 @@ export const RulesModal: React.FC<RulesModalProps> = ({ onClose }) => {
           </section>
           <section className="p-4 rounded-xl atelier-inset">
             <h4 className="font-display font-semibold text-lg text-[#1D1A16]">
-              5. Kontrol Kamera 3D &amp; Pintasan
+              5. Mode Tim Opsional (Tim A vs Tim B)
+            </h4>
+            <p className="mt-1">
+              Di Lobby Lokal maupun Online Room P2P, Anda bebas memilih{' '}
+              <strong className="text-[#1D1A16]">Tanpa Tim (Individu)</strong> atau{' '}
+              <strong className="text-[#1D1A16]">Pilih Tim (Tim A &amp; Tim B)</strong>. Dalam Mode
+              Tim, singgah di properti rekan satu tim{' '}
+              <strong className="text-[#1D1A16]">bebas biaya sewa</strong>, dan tim menang bersama
+              saat seluruh lawan bangkrut.
+            </p>
+          </section>
+          <section className="p-4 rounded-xl atelier-inset">
+            <h4 className="font-display font-semibold text-lg text-[#1D1A16]">
+              6. Kontrol Kamera 3D &amp; Pintasan
             </h4>
             <p className="mt-1">
               Seret layar untuk memutar papan 360°, cubit atau scroll untuk zoom, ketuk petak 3D

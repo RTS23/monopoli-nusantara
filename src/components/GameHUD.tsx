@@ -28,7 +28,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { BOARD_TILES, COLOR_GROUP_META, JAIL_BAIL_AMOUNT } from '../engine/boardData';
+import { BOARD_TILES, COLOR_GROUP_META, JAIL_BAIL_AMOUNT, TEAM_META } from '../engine/boardData';
 import {
   calculateRent,
   canBuildHouse,
@@ -337,6 +337,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       <span className="font-semibold text-[11px] text-[#1D1A16] truncate leading-tight">
                         {player.name}
                       </span>
+                      {state.settings.enableTeams && player.teamId && (
+                        <span
+                          className="px-1 py-px rounded text-[7.5px] font-bold tracking-wider text-[#FAF7F1] uppercase shrink-0"
+                          style={{ backgroundColor: TEAM_META[player.teamId].hex }}
+                        >
+                          {TEAM_META[player.teamId].shortName}
+                        </span>
+                      )}
                       {player.isBot && (
                         <span className="px-1 py-px rounded bg-[#EFE9DD] text-[7.5px] font-semibold tracking-wider text-[#5C5349] uppercase shrink-0">
                           AI
@@ -569,6 +577,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       <span className="font-semibold text-[12.5px] text-[#1D1A16] truncate">
                         {player.name}
                       </span>
+                      {state.settings.enableTeams && player.teamId && (
+                        <span
+                          className="px-1.5 py-px rounded text-[8.5px] font-bold tracking-wider text-[#FAF7F1] uppercase shrink-0"
+                          style={{ backgroundColor: TEAM_META[player.teamId].hex }}
+                        >
+                          {TEAM_META[player.teamId].shortName}
+                        </span>
+                      )}
                       {player.isBot && (
                         <span className="px-1.5 py-px rounded bg-[#EFE9DD] text-[8.5px] font-semibold tracking-wider text-[#5C5349] uppercase">
                           AI

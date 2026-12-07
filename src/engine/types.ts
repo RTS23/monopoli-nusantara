@@ -89,11 +89,14 @@ export interface PlayerStats {
   housesBuilt: number;
 }
 
+export type TeamId = 'A' | 'B';
+
 export interface PlayerState {
   id: string;
   name: string;
   tokenId: TokenId;
   color: string;
+  teamId?: TeamId;
   isBot: boolean;
   peerId?: string;
   cash: number;
@@ -159,6 +162,7 @@ export interface GameSettings {
   goSalary: number;
   freeParkingJackpot: boolean;
   enableAuctions: boolean;
+  enableTeams?: boolean;
   maxHousesBank: number;
   maxHotelsBank: number;
 }
@@ -196,6 +200,7 @@ export interface GameState {
   debt: DebtState | null;
   freeParkingPool: number;
   winnerId: string | null;
+  winnerTeamId?: TeamId | null;
   settings: GameSettings;
   logs: LogEntry[];
 }
@@ -205,6 +210,7 @@ export interface PlayerSetupConfig {
   name: string;
   tokenId: TokenId;
   color: string;
+  teamId?: TeamId;
   isBot: boolean;
   peerId?: string;
 }

@@ -322,4 +322,39 @@ describe('Monopoli Nusantara Game Engine', () => {
       expect(p.position).toBeLessThan(40);
     }
   });
+
+  it('supports optional Team Mode: rent-free teammate visits and team victory when opposing team is eliminated', () => {
+    const teamPlayers: PlayerSetupConfig[] = [
+      { id: 'p1', name: 'A1', tokenId: 'garuda', color: '#962E2E', teamId: 'A', isBot: false },
+      { id: 'p2', name: 'A2', tokenId: 'monas', color: '#AF572E', teamId: 'A', isBot: false },
+      { id: 'p3', name: 'B1', tokenId: 'becak', color: '#234770', teamId: 'B', isBot: false },
+    ];
+    let state = createInitialGameState(teamPlayers, { enableTeams: true });
+    expect(state.players[0].teamId).toBe('A');
+    expect(state.players[1].teamId).toBe('A');
+    expect(state.players[2].teamId).toBe('B');
+
+    // A1 owns tile 3 (Padang) with a Grand Hotel; A2 lands on tile 3 -> rent-free!
+    state.properties[3] = { ownerId: 'p1', houses: 5, mortgaged: false };
+    state.currentPlayerIndex = 1; // A2's turn
+    state.players[1].position = 0;
+    const cashA2Before = state.players[1].cash;
+    const cashA1Before = state.players[0].cash;
+    state = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p2', forcedDice: [1, 2] }).state;
+    expect(state.players[1].position).toBe(3);
+    expect(state.players[1].cash).toBe(cashA2Before);
+    expect(state.players[0].cash).toBe(cashA1Before);
+    expect(state.phase).toBe('TURN_END');
+
+    // B1 (Team B) lands on A1's Grand Hotel with low cash -> debt -> bankrupt -> Team A wins together!
+    state.currentPlayerIndex = 2; // B1
+    state.players[2].position = 0;
+    state.players[2].cash = 100_000;
+    state.phase = 'WAITING_ROLL';
+    state = applyGameAction(state, { type: 'ROLL_DICE', playerId: 'p3', forcedDice: [1, 2] }).state;
+    expect(state.phase).toBe('DEBT_RESOLUTION');
+    state = applyGameAction(state, { type: 'DECLARE_BANKRUPTCY', playerId: 'p3' }).state;
+    expect(state.phase).toBe('GAME_OVER');
+    expect(state.winnerTeamId).toBe('A');
+  });
 });

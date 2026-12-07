@@ -1,12 +1,35 @@
-import { ColorGroup, GameCard, GameSettings, TileData, TokenDefinition } from './types';
+import { ColorGroup, GameCard, GameSettings, TeamId, TileData, TokenDefinition } from './types';
 
 export const DEFAULT_SETTINGS: GameSettings = {
   startingCash: 15_000_000,
   goSalary: 2_000_000,
   freeParkingJackpot: false,
   enableAuctions: true,
+  enableTeams: false,
   maxHousesBank: 32,
   maxHotelsBank: 12,
+};
+
+export const TEAM_META: Record<
+  TeamId,
+  { id: TeamId; name: string; shortName: string; hex: string; bgHex: string; textHex: string }
+> = {
+  A: {
+    id: 'A',
+    name: 'Tim A',
+    shortName: 'Tim A',
+    hex: '#8F2D2D',
+    bgHex: '#F4E5E5',
+    textHex: '#8F2D2D',
+  },
+  B: {
+    id: 'B',
+    name: 'Tim B',
+    shortName: 'Tim B',
+    hex: '#23395D',
+    bgHex: '#E4E9F1',
+    textHex: '#23395D',
+  },
 };
 
 export const JAIL_TILE_ID = 10;

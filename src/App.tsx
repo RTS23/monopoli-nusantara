@@ -33,6 +33,7 @@ import {
   GameSettings,
   GameState,
   PlayerSetupConfig,
+  TeamId,
 } from './engine/types';
 import { NetMessage, OnlineLobbyState, P2PManager } from './net/p2pManager';
 import { formatRupiahShort, generateRoomCode } from './utils/format';
@@ -716,15 +717,34 @@ export default function App() {
               ? PLAYER_COLORS.find((c) => !usedColors.has(c.hex))?.hex ?? msg.player.color
               : msg.player.color;
 
+            const countA = lobby.players.filter((p) => (p.teamId ?? 'A') === 'A').length;
+            const countB = lobby.players.filter((p) => (p.teamId ?? 'A') === 'B').length;
             const joinedPlayer: PlayerSetupConfig = {
               ...msg.player,
               peerId: fromPeerId,
               tokenId: chosenToken,
               color: chosenColor,
+              teamId: msg.player.teamId ?? (countA <= countB ? 'A' : 'B'),
             };
             const updated: OnlineLobbyState = {
               ...lobby,
               players: [...lobby.players.filter((p) => p.peerId !== fromPeerId), joinedPlayer],
+            };
+            setOnlineLobby(updated);
+            p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+          } else if (msg.type === 'UPDATE_PLAYER') {
+            const lobby = onlineLobbyRef.current;
+            if (!lobby || lobby.started) return;
+            const updated: OnlineLobbyState = {
+              ...lobby,
+              players: lobby.players.map((p) =>
+                p.peerId === fromPeerId
+                  ? {
+                      ...p,
+                      teamId: msg.player.teamId ?? p.teamId,
+                    }
+                  : p
+              ),
             };
             setOnlineLobby(updated);
             p2pRef.current.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
@@ -899,11 +919,14 @@ export default function App() {
     const usedTokens = new Set(onlineLobby.players.map((p) => p.tokenId));
     const usedColors = new Set(onlineLobby.players.map((p) => p.color));
     const botIdx = onlineLobby.players.length + 1;
+    const countA = onlineLobby.players.filter((p) => (p.teamId ?? 'A') === 'A').length;
+    const countB = onlineLobby.players.filter((p) => (p.teamId ?? 'A') === 'B').length;
     const bot: PlayerSetupConfig = {
       id: `bot_${Date.now()}_${botIdx}`,
       name: `Bot Nusantara ${botIdx}`,
       tokenId: TOKENS.find((t) => !usedTokens.has(t.id))?.id ?? 'komodo',
       color: PLAYER_COLORS.find((c) => !usedColors.has(c.hex))?.hex ?? PLAYER_COLORS[3].hex,
+      teamId: countA <= countB ? 'A' : 'B',
       isBot: true,
     };
     const updated: OnlineLobbyState = {
@@ -922,6 +945,38 @@ export default function App() {
     };
     setOnlineLobby(updated);
     p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+  };
+
+  const handleToggleOnlineTeams = (enableTeams: boolean) => {
+    if (!onlineLobby || !isOnlineHost) return;
+    const updated: OnlineLobbyState = {
+      ...onlineLobby,
+      settings: { ...onlineLobby.settings, enableTeams },
+      players: enableTeams
+        ? onlineLobby.players.map((p, idx) => ({
+            ...p,
+            teamId: p.teamId ?? (idx % 2 === 0 ? 'A' : 'B'),
+          }))
+        : onlineLobby.players,
+    };
+    setOnlineLobby(updated);
+    p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+  };
+
+  const handleSetOnlinePlayerTeam = (playerId: string, teamId: TeamId) => {
+    if (!onlineLobby || !onlineLobby.settings.enableTeams) return;
+    if (isOnlineHost) {
+      const updated: OnlineLobbyState = {
+        ...onlineLobby,
+        players: onlineLobby.players.map((p) => (p.id === playerId ? { ...p, teamId } : p)),
+      };
+      setOnlineLobby(updated);
+      p2pRef.current?.broadcast({ type: 'LOBBY_SYNC', lobby: updated });
+    } else {
+      const me = onlineLobby.players.find((p) => p.id === playerId && p.peerId === myPeerId);
+      if (!me) return;
+      p2pRef.current?.sendToHost({ type: 'UPDATE_PLAYER', player: { ...me, teamId } });
+    }
   };
 
   const handleStartOnlineGame = () => {
@@ -1051,6 +1106,8 @@ export default function App() {
           onJoinOnline={handleJoinOnline}
           onAddOnlineBot={handleAddOnlineBot}
           onRemoveOnlinePlayer={handleRemoveOnlinePlayer}
+          onToggleOnlineTeams={handleToggleOnlineTeams}
+          onSetOnlinePlayerTeam={handleSetOnlinePlayerTeam}
           onStartOnlineGame={handleStartOnlineGame}
           onLeaveOnline={handleExitToLobby}
           onOpenRules={() => setShowRulesModal(true)}

@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { motion } from 'framer-motion';
 import { RotateCcw, Trophy } from 'lucide-react';
+import { TEAM_META } from '../../engine/boardData';
 import { getPlayerNetWorth, getPlayerProperties } from '../../engine/rules';
 import { GameState } from '../../engine/types';
 import { formatRupiah } from '../../utils/format';
@@ -14,6 +15,14 @@ interface VictoryModalProps {
 
 export const VictoryModal: React.FC<VictoryModalProps> = ({ state, onPlayAgain }) => {
   const winner = state.players.find((p) => p.id === state.winnerId) ?? state.players[0];
+  const winningTeamId = state.settings.enableTeams ? state.winnerTeamId ?? winner?.teamId ?? null : null;
+  const winningTeamPlayers = winningTeamId
+    ? state.players.filter((p) => p.teamId === winningTeamId)
+    : [];
+  const teamCombinedWorth = winningTeamPlayers.reduce(
+    (sum, p) => sum + getPlayerNetWorth(state, p.id),
+    0
+  );
 
   useEffect(() => {
     const end = Date.now() + 2400;
@@ -38,6 +47,11 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({ state, onPlayAgain }
   }, []);
 
   const ranked = [...state.players].sort((a, b) => {
+    if (winningTeamId) {
+      const aWin = a.teamId === winningTeamId ? 1 : 0;
+      const bWin = b.teamId === winningTeamId ? 1 : 0;
+      if (aWin !== bWin) return bWin - aWin;
+    }
     if (a.id === winner.id) return -1;
     if (b.id === winner.id) return 1;
     return (b.bankruptOrder ?? 99) - (a.bankruptOrder ?? 99);
@@ -55,13 +69,20 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({ state, onPlayAgain }
             <Trophy className="w-7 h-7 text-[#E6C98B]" strokeWidth={1.6} />
           </div>
           <div className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#D4BC8E]">
-            Pemenang Monopoli Nusantara
+            {winningTeamId ? 'Juara Tim Monopoli Nusantara' : 'Pemenang Monopoli Nusantara'}
           </div>
-          <h2 className="font-display font-semibold text-4xl mt-1">{winner.name}</h2>
+          <h2 className="font-display font-semibold text-4xl mt-1">
+            {winningTeamId ? TEAM_META[winningTeamId].name : winner.name}
+          </h2>
+          {winningTeamId && (
+            <div className="text-xs text-[#FAF7F1]/85 mt-1">
+              {winningTeamPlayers.map((p) => p.name).join(' · ')}
+            </div>
+          )}
           <p className="text-xs text-[#D4BC8E]/90 mt-1.5">
-            Total Kekayaan:{' '}
+            {winningTeamId ? 'Total Kekayaan Tim:' : 'Total Kekayaan:'}{' '}
             <strong className="font-mono-num text-[#FAF7F1]">
-              {formatRupiah(getPlayerNetWorth(state, winner.id))}
+              {formatRupiah(winningTeamId ? teamCombinedWorth : getPlayerNetWorth(state, winner.id))}
             </strong>{' '}
             · {state.turnNumber} Putaran
           </p>
@@ -91,7 +112,17 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({ state, onPlayAgain }
                       <TokenIcon tokenId={p.tokenId} className="w-4 h-4" />
                     </span>
                     <div>
-                      <div className="font-semibold text-sm text-[#1D1A16]">{p.name}</div>
+                      <div className="font-semibold text-sm text-[#1D1A16] flex items-center gap-1.5">
+                        {p.name}
+                        {state.settings.enableTeams && p.teamId && (
+                          <span
+                            className="px-1.5 py-px rounded text-[9px] font-bold text-[#FAF7F1] uppercase"
+                            style={{ backgroundColor: TEAM_META[p.teamId].hex }}
+                          >
+                            {TEAM_META[p.teamId].shortName}
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-[#6E655B]">
                         Sewa diterima {formatRupiah(p.stats.rentCollected)} · {propCount} properti
                       </div>
