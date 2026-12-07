@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { COLOR_GROUP_META } from '../engine/boardData';
-import { TileData } from '../engine/types';
+import { BOARD_TILES, COLOR_GROUP_META, STATION_TILE_IDS, UTILITY_TILE_IDS } from '../engine/boardData';
+import { GameState, PropertyState, TileData } from '../engine/types';
 import { formatRupiahShort } from '../utils/format';
 import { ArtBundle, drawTileArtwork } from './artworkLoader';
 import { drawCityIllustration } from './cityIllustrations';
@@ -903,13 +903,12 @@ export function createBanknoteSideTexture(
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
 }
 
-/** Engraved Walnut & Brass VIP Player Cash Easel Plaque Texture */
+/** Engraved Walnut & Brass Player Cash Easel Plaque Texture (clean quiet-luxury, no extra badges) */
 export function createCashTrayLabelTexture(
   playerName: string,
   cashFormatted: string,
   colorHex: string,
   bankrupt: boolean,
-  isRichest = false,
   maxAnisotropy = 8
 ): THREE.CanvasTexture {
   const w = 512;
@@ -924,8 +923,8 @@ export function createCashTrayLabelTexture(
   ctx.fillRect(0, 0, w, h);
 
   // Double satin-brass luxury bevel frame
-  ctx.strokeStyle = bankrupt ? '#6E635B' : isRichest ? '#F2D488' : '#C8A664';
-  ctx.lineWidth = isRichest ? 6 : 4;
+  ctx.strokeStyle = bankrupt ? '#6E635B' : '#C8A664';
+  ctx.lineWidth = 4;
   ctx.strokeRect(5, 5, w - 10, h - 10);
   ctx.strokeStyle = 'rgba(200, 166, 100, 0.35)';
   ctx.lineWidth = 1.5;
@@ -935,26 +934,150 @@ export function createCashTrayLabelTexture(
   ctx.fillStyle = bankrupt ? '#736862' : colorHex;
   ctx.fillRect(20, 20, 16, h - 40);
 
-  // Top row: Player Name (+ optional Sultan crown tag)
+  // Top row: Player Name
   ctx.fillStyle = bankrupt ? '#A69D95' : '#FAF6EE';
   ctx.font = '700 32px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  const cleanName = playerName.length > 13 ? `${playerName.slice(0, 12)}…` : playerName;
+  const cleanName = playerName.length > 15 ? `${playerName.slice(0, 14)}…` : playerName;
   ctx.fillText(cleanName.toUpperCase(), 50, 46);
-
-  if (isRichest && !bankrupt) {
-    ctx.fillStyle = '#E8C56E';
-    ctx.font = '800 22px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText('★ SULTAN', w - 26, 46);
-  }
 
   // Bottom row: HUGE bright champagne-gold Rupiah Balance!
   ctx.fillStyle = bankrupt ? '#C47E7E' : '#F6DF9C';
   ctx.font = '900 46px "JetBrains Mono", monospace';
   ctx.textAlign = 'left';
   ctx.fillText(bankrupt ? 'BANGKRUT' : cashFormatted, 50, 96);
+
+  return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
+}
+
+/** Miniature Archival Title Deed Card Texture laid out beside each player on the walnut table */
+export function createTableDeedCardTexture(
+  tile: TileData,
+  prop: PropertyState,
+  state: GameState,
+  maxAnisotropy = 8,
+  artBundle: ArtBundle | null = null
+): THREE.CanvasTexture {
+  const w = 220;
+  const h = 300;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
+  const headerBg = groupMeta
+    ? groupMeta.hex
+    : tile.kind === 'station'
+      ? '#3B332B'
+      : '#4C6B7C';
+  const headerText = groupMeta ? groupMeta.textHex : '#FAF7F1';
+
+  // Warm archival cotton card stock
+  ctx.fillStyle = prop.mortgaged ? '#F3E6E4' : '#FAF7F1';
+  ctx.fillRect(0, 0, w, h);
+
+  // Hairline satin-brass outer frame
+  ctx.strokeStyle = prop.mortgaged ? '#8F2D2D' : '#C5A467';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(4, 4, w - 8, h - 8);
+
+  // Color Group Header Banner
+  ctx.fillStyle = headerBg;
+  ctx.fillRect(7, 7, w - 14, 72);
+  ctx.fillStyle = '#C5A467';
+  ctx.fillRect(7, 77, w - 14, 3);
+
+  // City / Station / Utility Name on Header
+  ctx.fillStyle = headerText;
+  ctx.font = '700 24px "Cormorant Garamond", Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const titleText = tile.shortName.length > 13 ? `${tile.shortName.slice(0, 12)}…` : tile.shortName;
+  ctx.fillText(titleText.toUpperCase(), w / 2, 44);
+
+  // Artwork window or architectural symbol
+  if (artBundle && (tile.kind === 'property' || tile.kind === 'station')) {
+    ctx.save();
+    if (prop.mortgaged) ctx.globalAlpha = 0.45;
+    drawTileArtwork(ctx, artBundle, tile.id, 16, 90, w - 32, 110, 8);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#EFE9DD';
+    ctx.fillRect(16, 90, w - 32, 110);
+    ctx.fillStyle = headerBg;
+    ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(tile.id === 12 ? 'PLN' : 'PDAM', w / 2, 146);
+  }
+
+  // Building / Status indicator strip
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (prop.mortgaged) {
+    ctx.fillStyle = '#8F2D2D';
+    ctx.fillRect(22, 210, w - 44, 32);
+    ctx.fillStyle = '#FAF7F1';
+    ctx.font = '800 18px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('DIHIPOTEK', w / 2, 226);
+  } else if (tile.kind === 'property') {
+    if (prop.houses === 5) {
+      ctx.fillStyle = '#8F2D2D';
+      ctx.fillRect(22, 210, w - 44, 30);
+      ctx.fillStyle = '#F6DF9C';
+      ctx.font = '800 16px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('GRAND HOTEL', w / 2, 225);
+    } else if (prop.houses > 0) {
+      ctx.fillStyle = '#1F3A2E';
+      ctx.fillRect(22, 210, w - 44, 30);
+      ctx.fillStyle = '#FAF7F1';
+      ctx.font = '800 16px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(`${prop.houses} RUMAH`, w / 2, 225);
+    } else {
+      ctx.fillStyle = '#ECE5D8';
+      ctx.fillRect(22, 210, w - 44, 28);
+      ctx.fillStyle = '#5C5349';
+      ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText('SERTIFIKAT', w / 2, 224);
+    }
+  } else {
+    const count =
+      tile.kind === 'station'
+        ? STATION_TILE_IDS.filter((id) => state.properties[id]?.ownerId === prop.ownerId).length
+        : UTILITY_TILE_IDS.filter((id) => state.properties[id]?.ownerId === prop.ownerId).length;
+    ctx.fillStyle = '#ECE5D8';
+    ctx.fillRect(22, 210, w - 44, 28);
+    ctx.fillStyle = '#1D1A16';
+    ctx.font = '700 14px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      tile.kind === 'station' ? `${count}/4 STASIUN` : `${count}/2 UTILITAS`,
+      w / 2,
+      224
+    );
+  }
+
+  // Live Rent footer
+  let rentText = 'Rp 0';
+  if (!prop.mortgaged) {
+    if (tile.kind === 'property' && tile.rents && tile.group) {
+      const groupIds = BOARD_TILES.filter((t) => t.group === tile.group).map((t) => t.id);
+      const hasMono = groupIds.every((id) => state.properties[id]?.ownerId === prop.ownerId);
+      const base = tile.rents[Math.min(prop.houses, 5)];
+      const amt = hasMono ? base * 2 : base;
+      rentText = amt >= 1_000_000 ? `Rp ${(amt / 1_000_000).toFixed(amt % 1_000_000 === 0 ? 0 : 1)} Jt` : `Rp ${Math.round(amt / 1000)} Rb`;
+    } else if (tile.kind === 'station') {
+      const cnt = STATION_TILE_IDS.filter((id) => state.properties[id]?.ownerId === prop.ownerId).length;
+      const amt = 250_000 * Math.pow(2, Math.max(0, cnt - 1));
+      rentText = amt >= 1_000_000 ? `Rp ${amt / 1_000_000} Jt` : `Rp ${Math.round(amt / 1000)} Rb`;
+    } else if (tile.kind === 'utility') {
+      const cnt = UTILITY_TILE_IDS.filter((id) => state.properties[id]?.ownerId === prop.ownerId).length;
+      rentText = cnt >= 2 ? '10× Dadu' : '4× Dadu';
+    }
+  }
+
+  ctx.fillStyle = prop.mortgaged ? '#8F2D2D' : '#1F3A2E';
+  ctx.font = '800 22px "JetBrains Mono", monospace';
+  ctx.fillText(rentText, w / 2, 268);
 
   return configureTexture(new THREE.CanvasTexture(canvas), maxAnisotropy);
 }

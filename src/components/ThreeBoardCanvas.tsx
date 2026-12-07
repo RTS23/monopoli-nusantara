@@ -29,6 +29,7 @@ import {
   createCardDeckTexture,
   createCashTrayLabelTexture,
   createDieFaceMaterials,
+  createTableDeedCardTexture,
   createTileTexture,
   createWoodTableTexture,
   getDieTopRotation,
@@ -544,13 +545,19 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       banknoteMaterials.set(denom, [sideMat, sideMat, faceMat, faceMat, sideMat, sideMat]);
     }
 
-    // Hefty Gepokan (Brick-Thick Bundle) + Thin Single Bill + Sculpted 24K Gold Bullion + Gold Coins!
+    // Hefty Gepokan (Brick-Thick Bundle) + Thin Single Bill + Sculpted 24K Gold Bullion + Gold Coins + 3D Table Deed Cards!
     const bundleGeom = new THREE.BoxGeometry(1.74, 0.19, 0.92);
     const billGeom = new THREE.BoxGeometry(1.74, 0.055, 0.92);
-    const trayBaseGeom = new THREE.BoxGeometry(4.12, 0.095, 3.68);
-    const trayRimGeom = new THREE.BoxGeometry(4.24, 0.075, 3.8);
+    const deedCardGeom = new THREE.BoxGeometry(0.92, 0.026, 1.24);
+    const trayBaseGeom = new THREE.BoxGeometry(4.12, 0.095, 3.44);
+    const trayRimGeom = new THREE.BoxGeometry(4.24, 0.075, 3.56);
     const labelPlaqueGeom = new THREE.BoxGeometry(3.86, 0.045, 0.84);
     const strapGeom = new THREE.BoxGeometry(0.16, 1, 0.955);
+    const deedCardEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xe6dcc9,
+      roughness: 0.65,
+      metalness: 0.06,
+    });
 
     // Sculpted trapezoidal 24K Gold Bullion Ingot (Sultan Wealth Bar!)
     const ingotShape = new THREE.Shape();
@@ -594,25 +601,30 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       labelMat: THREE.MeshStandardMaterial;
       labelTex: THREE.CanvasTexture | null;
       billsGroup: THREE.Group;
+      deedsGroup: THREE.Group;
+      deedTextures: THREE.CanvasTexture[];
+      deedMaterials: THREE.MeshStandardMaterial[];
+      deedsKey: string;
       cacheKey: string;
       worldPos: THREE.Vector3;
     }
 
     const cashTrayMap = new Map<string, CashTrayEntry>();
+    let clickableDeedMeshes: THREE.Mesh[] = [];
 
     const getPlayerTrayTransform = (
       idx: number,
       totalPlayers: number
     ): { x: number; z: number; rotY: number } => {
       const isLeft = idx % 2 === 0;
-      const rotY = isLeft ? 0.08 : -0.08;
+      const rotY = isLeft ? 0.07 : -0.07;
       if (totalPlayers <= 2) {
-        return { x: isLeft ? -10.05 : 10.05, z: 2.45, rotY };
+        return { x: isLeft ? -10.0 : 10.0, z: 1.75, rotY };
       }
       const isNearRow = idx < 2;
       return {
-        x: isLeft ? (isNearRow ? -9.95 : -10.25) : isNearRow ? 9.95 : 10.25,
-        z: isNearRow ? 4.45 : 0.25,
+        x: isLeft ? (isNearRow ? -9.95 : -10.2) : isNearRow ? 9.95 : 10.2,
+        z: isNearRow ? 4.25 : -0.65,
         rotY,
       };
     };
@@ -649,15 +661,16 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
     };
 
     const BAY_OFFSETS: Array<{ denom: BanknoteDenom; x: number; z: number }> = [
-      { denom: 5_000_000, x: -0.98, z: -0.32 },
-      { denom: 1_000_000, x: 0.98, z: -0.32 },
-      { denom: 500_000, x: -0.98, z: 0.74 },
-      { denom: 100_000, x: 0.98, z: 0.74 },
+      { denom: 5_000_000, x: -0.98, z: -0.34 },
+      { denom: 1_000_000, x: 0.98, z: -0.34 },
+      { denom: 500_000, x: -0.98, z: 0.66 },
+      { denom: 100_000, x: 0.98, z: 0.66 },
     ];
 
     const syncCashTrays = (st: GameState | null) => {
       if (!st) {
         cashTraysGroup.visible = false;
+        clickableDeedMeshes = [];
         return;
       }
       cashTraysGroup.visible = true;
@@ -668,6 +681,8 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           entry.labelTex?.dispose();
           entry.labelMat.dispose();
           entry.rimMat.dispose();
+          for (const dt of entry.deedTextures) dt.dispose();
+          for (const dm of entry.deedMaterials) dm.dispose();
           cashTrayMap.delete(id);
         }
       }
@@ -675,23 +690,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
       const activePlayerId = st.players[st.currentPlayerIndex]?.id;
       const cashOverrides = displayCashRef.current;
 
-      // Identify the richest active player (#1 Sultan!) for golden highlight
-      let richestId: string | null = null;
-      let maxCashVal = -1;
-      for (const p of st.players) {
-        if (p.bankrupt) continue;
-        const c = cashOverrides[p.id] ?? p.cash;
-        if (c > maxCashVal) {
-          maxCashVal = c;
-          richestId = p.id;
-        }
-      }
-
       st.players.forEach((player, idx) => {
         const tf = getPlayerTrayTransform(idx, st.players.length);
         const liveCash = player.bankrupt ? 0 : (cashOverrides[player.id] ?? player.cash);
         const isCurrent = !player.bankrupt && player.id === activePlayerId;
-        const isRichest = !player.bankrupt && player.id === richestId && maxCashVal > 0;
 
         let entry = cashTrayMap.get(player.id);
         if (!entry) {
@@ -726,8 +728,8 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             rimMat,
             rimMat,
           ]);
-          // Angled VIP Brass Easel Nameplate lifted cleanly above even towering Sultan gepokan stacks!
-          labelMesh.position.set(0, 0.52, -1.54);
+          // Angled Brass Easel Nameplate lifted cleanly above tall gepokan stacks
+          labelMesh.position.set(0, 0.74, -1.62);
           labelMesh.rotation.x = 0.56;
           labelMesh.castShadow = true;
           labelMesh.receiveShadow = true;
@@ -735,7 +737,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
           const billsGroup = new THREE.Group();
           billsGroup.position.y = 0.095;
 
-          root.add(rimMesh, baseMesh, labelMesh, billsGroup);
+          const deedsGroup = new THREE.Group();
+          deedsGroup.position.set(0, 0.015, 2.46);
+
+          root.add(rimMesh, baseMesh, labelMesh, billsGroup, deedsGroup);
           cashTraysGroup.add(root);
 
           entry = {
@@ -744,6 +749,10 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             labelMat,
             labelTex: null,
             billsGroup,
+            deedsGroup,
+            deedTextures: [],
+            deedMaterials: [],
+            deedsKey: '',
             cacheKey: '',
             worldPos: new THREE.Vector3(tf.x, TABLE_SURFACE_Y + 0.35, tf.z),
           };
@@ -753,9 +762,9 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         entry.root.position.set(tf.x, TABLE_SURFACE_Y, tf.z);
         entry.root.rotation.y = tf.rotY;
         entry.worldPos.set(tf.x, TABLE_SURFACE_Y + 0.38, tf.z);
-        entry.rimMat.emissiveIntensity = isCurrent ? 0.42 : isRichest ? 0.22 : 0.06;
+        entry.rimMat.emissiveIntensity = isCurrent ? 0.38 : 0.06;
 
-        const key = `${player.name}_${liveCash}_${player.color}_${player.bankrupt ? 1 : 0}_${isRichest ? 1 : 0}`;
+        const key = `${player.name}_${liveCash}_${player.color}_${player.bankrupt ? 1 : 0}`;
         if (entry.cacheKey !== key) {
           entry.cacheKey = key;
 
@@ -765,7 +774,6 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             formatRupiah(liveCash),
             player.color,
             player.bankrupt,
-            isRichest,
             maxAniso
           );
           entry.labelTex = nextTex;
@@ -820,12 +828,12 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
             // Solid 24K Gold Bullion Pyramid along the front rim (1 gleaming ingot per Rp 5 Jt, up to 6!)
             const ingotCount = Math.min(6, Math.floor(liveCash / 5_000_000));
             const ingotSlots: Array<{ x: number; y: number; z: number; rotY: number }> = [
-              { x: -1.12, y: 0, z: 1.48, rotY: 0.04 },
-              { x: 0.0, y: 0, z: 1.48, rotY: -0.02 },
-              { x: 1.12, y: 0, z: 1.48, rotY: -0.05 },
-              { x: -0.56, y: 0.25, z: 1.48, rotY: 0.03 },
-              { x: 0.56, y: 0.25, z: 1.48, rotY: -0.03 },
-              { x: 0.0, y: 0.5, z: 1.48, rotY: 0.01 },
+              { x: -1.12, y: 0, z: 1.38, rotY: 0.04 },
+              { x: 0.0, y: 0, z: 1.38, rotY: -0.02 },
+              { x: 1.12, y: 0, z: 1.38, rotY: -0.05 },
+              { x: -0.56, y: 0.25, z: 1.38, rotY: 0.03 },
+              { x: 0.56, y: 0.25, z: 1.38, rotY: -0.03 },
+              { x: 0.0, y: 0.5, z: 1.38, rotY: 0.01 },
             ];
             for (let g = 0; g < ingotCount; g++) {
               const slot = ingotSlots[g];
@@ -837,17 +845,94 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
               entry.billsGroup.add(ingot);
             }
 
-            // Gleaming Stacked Gold Coins on the front-right corner for small change (< Rp 5 Jt or bonus shine)
+            // Gleaming Stacked Gold Coins on the front-right corner for small change
             const coinStackHeight = Math.min(8, Math.max(2, Math.floor((liveCash % 5_000_000) / 450_000) + 2));
             for (let c = 0; c < coinStackHeight; c++) {
               const coin = new THREE.Mesh(goldCoinGeom, goldBullionMat);
-              coin.position.set(1.74, 0.021 + c * 0.044, 1.48);
+              coin.position.set(1.74, 0.021 + c * 0.044, 1.38);
               coin.castShadow = true;
               entry.billsGroup.add(coin);
             }
           }
         }
+
+        // Physical Lined-Up Property Deed Cards right in front of each player's tray!
+        const ownedTileIds = Object.entries(st.properties)
+          .filter(([, p]) => p.ownerId === player.id)
+          .map(([tid]) => Number(tid))
+          .sort((a, b) => a - b);
+
+        const deedsSig =
+          (activeArtBundle ? 'art_' : 'noart_') +
+          ownedTileIds
+            .map((tid) => {
+              const p = st.properties[tid];
+              return `${tid}:${p.houses}:${p.mortgaged ? 1 : 0}`;
+            })
+            .join('|');
+
+        if (entry.deedsKey !== deedsSig) {
+          entry.deedsKey = deedsSig;
+          entry.deedsGroup.clear();
+          for (const dt of entry.deedTextures) dt.dispose();
+          for (const dm of entry.deedMaterials) dm.dispose();
+          entry.deedTextures = [];
+          entry.deedMaterials = [];
+
+          if (!player.bankrupt && ownedTileIds.length > 0) {
+            const maxPerRow = 6;
+            ownedTileIds.forEach((tid, cIdx) => {
+              const tile = BOARD_TILES[tid];
+              const prop = st.properties[tid];
+              if (!tile || !prop) return;
+
+              const row = Math.floor(cIdx / maxPerRow);
+              const col = cIdx % maxPerRow;
+              const itemsInRow = Math.min(maxPerRow, ownedTileIds.length - row * maxPerRow);
+              const spacing = itemsInRow <= 1 ? 0 : Math.min(0.98, 3.45 / (itemsInRow - 1));
+              const startX = -((itemsInRow - 1) * spacing) / 2;
+              const x = startX + col * spacing;
+              const z = row * 0.44;
+              const y = 0.015 + cIdx * 0.008;
+
+              const tex = createTableDeedCardTexture(tile, prop, st, maxAniso, activeArtBundle);
+              const faceMat = new THREE.MeshStandardMaterial({
+                map: tex,
+                roughness: 0.46,
+                metalness: 0.04,
+              });
+              entry!.deedTextures.push(tex);
+              entry!.deedMaterials.push(faceMat);
+
+              const cardMesh = new THREE.Mesh(deedCardGeom, [
+                deedCardEdgeMat,
+                deedCardEdgeMat,
+                faceMat,
+                deedCardEdgeMat,
+                deedCardEdgeMat,
+                deedCardEdgeMat,
+              ]);
+              const fanTilt = (col - (itemsInRow - 1) / 2) * -0.025;
+              cardMesh.position.set(x, y, z);
+              cardMesh.rotation.y = fanTilt;
+              cardMesh.castShadow = true;
+              cardMesh.receiveShadow = true;
+              cardMesh.userData = { tileId: tid };
+              entry!.deedsGroup.add(cardMesh);
+            });
+          }
+        }
       });
+
+      // Refresh clickable tabletop deed meshes list for raycasting
+      clickableDeedMeshes = [];
+      for (const entry of cashTrayMap.values()) {
+        for (const child of entry.deedsGroup.children) {
+          if (child instanceof THREE.Mesh) {
+            clickableDeedMeshes.push(child);
+          }
+        }
+      }
     };
 
     interface ActiveFxItem {
@@ -1579,6 +1664,12 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         }
       }
 
+      const deedHits = raycaster.intersectObjects(clickableDeedMeshes, false);
+      if (deedHits.length > 0) {
+        onSelectTileRef.current?.(deedHits[0].object.userData.tileId as number);
+        return;
+      }
+
       const hits = raycaster.intersectObjects(tileMeshes, false);
       if (hits.length > 0) {
         onSelectTileRef.current?.(hits[0].object.userData.tileId as number);
@@ -1842,9 +1933,13 @@ export const ThreeBoardCanvas: React.FC<ThreeBoardCanvasProps> = ({
         entry.labelTex?.dispose();
         entry.labelMat.dispose();
         entry.rimMat.dispose();
+        for (const dt of entry.deedTextures) dt.dispose();
+        for (const dm of entry.deedMaterials) dm.dispose();
       }
       bundleGeom.dispose();
       billGeom.dispose();
+      deedCardGeom.dispose();
+      deedCardEdgeMat.dispose();
       goldIngotGeom.dispose();
       goldCoinGeom.dispose();
       trayBaseGeom.dispose();
